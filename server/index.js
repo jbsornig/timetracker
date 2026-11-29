@@ -21,6 +21,7 @@ const { parseMercedesItems, parseMercedesContact } = require('./mercedes-po');
 const passwordSetup = require('./password-setup');
 const { refreshInvoiceStatus } = require('./invoice-status');
 const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
+const engineerStatement = require('./engineer-statement');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -6712,6 +6713,30 @@ app.get('/api/reports/po-history', auth, adminOnly, (req, res) => {
     payments,
     engineers,
   });
+});
+
+const STATEMENT_ERRORS = {
+  project_not_found: [404, 'Project not found'],
+  not_hourly: [400, 'The engineer statement covers hourly projects only.'],
+  not_assigned: [400, 'That engineer is not assigned to this project.'],
+};
+
+app.get('/api/reports/engineer-statement/options', auth, adminOnly, (req, res) => {
+  res.json(engineerStatement.listStatementOptions(getDb()));
+});
+
+app.get('/api/reports/engineer-statement', auth, adminOnly, (req, res) => {
+  const userId = Number(req.query.user_id);
+  const projectId = Number(req.query.project_id);
+  if (!Number.isInteger(userId) || !Number.isInteger(projectId)) {
+    return res.status(400).json({ error: 'user_id and project_id are required' });
+  }
+  const statement = engineerStatement.getEngineerStatement(getDb(), userId, projectId);
+  if (statement.error) {
+    const [status, message] = STATEMENT_ERRORS[statement.error];
+    return res.status(status).json({ error: message });
+  }
+  res.json(statement);
 });
 
 app.get('/api/reports/profitability', auth, adminOnly, (req, res) => {

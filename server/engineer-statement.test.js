@@ -1,0 +1,136 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const Database = require('better-sqlite3');
+const { getEngineerStatement, listStatementOptions } = require('./engineer-statement');
+
+function makeDb() {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT DEFAULT 'engineer', active INTEGER DEFAULT 1);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, customer_id INTEGER, name TEXT, po_number TEXT, po_amount REAL,
+      project_type TEXT, status TEXT DEFAULT 'active', overtime_type TEXT, hours_plan TEXT);
+    CREATE TABLE engineer_projects (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, pay_rate REAL,
+      bill_rate REAL, ot_pay_rate REAL, ot_bill_rate REAL, max_hours REAL);
+    CREATE TABLE timesheets (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, status TEXT,
+      ot_hours REAL DEFAULT 0, paid_date TEXT);
+    CREATE TABLE timesheet_entries (id INTEGER PRIMARY KEY, timesheet_id INTEGER, entry_date TEXT, hours REAL, invoice_id INTEGER);
+    CREATE TABLE invoices (id INTEGER PRIMARY KEY, project_id INTEGER, invoice_number TEXT, period_start TEXT,
+      total_hours REAL, total_amount REAL, voided_date TEXT, notes TEXT);
+    INSERT INTO customers VALUES (1, 'Mercedes');
+    INSERT INTO users (id, name) VALUES (63, 'Matt Holland'), (64, 'Ana Ruiz');
+    INSERT INTO projects (id, customer_id, name, po_number, po_amount, project_type)
+      VALUES (1, 1, 'Reliability', 'PO 5005', 50000, 'hourly'), (2, 1, 'Fixed job', 'PO 6006', 1000, 'fixed_price');
+    INSERT INTO engineer_projects (user_id, project_id, pay_rate, bill_rate, ot_pay_rate, ot_bill_rate, max_hours)
+      VALUES (63, 1, 94.5, 102, 0, 0, 0), (63, 2, 50, 60, 0, 0, 0);
+  `);
+  return db;
+}
+
+function addTimesheet(db, { id, userId = 63, status = 'approved', otHours = 0, paidDate = null, entries }) {
+  db.prepare('INSERT INTO timesheets (id, user_id, project_id, status, ot_hours, paid_date) VALUES (?, ?, 1, ?, ?, ?)')
+    .run(id, userId, status, otHours, paidDate);
+  entries.forEach(([date, hours]) => {
+    db.prepare('INSERT INTO timesheet_entries (timesheet_id, entry_date, hours) VALUES (?, ?, ?)').run(id, date, hours);
+  });
+}
+
+test('groups hours by month at the engineer pay rate and splits a week across months', () => {
+  const db = makeDb();
+  addTimesheet(db, { id: 1, paidDate: '2026-11-05', entries: [['2026-10-30', 8], ['2026-10-31', 2]] });
+  addTimesheet(db, { id: 2, entries: [['2026-10-31', 2], ['2026-11-01', 6]] });
+  const { months, totals } = getEngineerStatement(db, 63, 1);
+  assert.deepStrictEqual(months.map(m => [m.month, m.st_hours, m.pay, m.paid_status]), [
+    ['2026-10', 12, 1134, 'partial'],
+    ['2026-11', 6, 567, 'unpaid'],
+  ]);
+  assert.deepStrictEqual(totals, { st_hours: 18, ot_hours: 0, hours: 18, pay: 1701 });
+});
+
+test('a payroll payment covering the whole month marks it paid even if timesheets were not stamped', () => {
+  const db = makeDb();
+  db.exec(`CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL, payment_date TEXT,
+    period_start TEXT, period_end TEXT)`);
+  db.prepare("INSERT INTO engineer_payments (user_id, amount, payment_date, period_start, period_end) VALUES (63, 945, '2026-04-24', '2026-03-01', '2026-03-31'), (63, 10, '2026-05-10', '2026-04-01', '2026-04-15')").run();
+  addTimesheet(db, { id: 1, entries: [['2026-03-10', 10]] });
+  addTimesheet(db, { id: 2, entries: [['2026-04-20', 10]] });
+  assert.deepStrictEqual(getEngineerStatement(db, 63, 1).months.map(m => [m.month, m.paid_status]), [
+    ['2026-03', 'paid'],
+    ['2026-04', 'unpaid'],
+  ]);
+});
+
+test('overtime is paid at the OT pay rate, or the straight rate when none is set', () => {
+  const db = makeDb();
+  db.prepare('UPDATE engineer_projects SET ot_pay_rate = 140 WHERE user_id = 63 AND project_id = 1').run();
+  addTimesheet(db, { id: 1, otHours: 5, entries: [['2026-10-26', 25]] });
+  const [month] = getEngineerStatement(db, 63, 1).months;
+  assert.deepStrictEqual([month.st_hours, month.ot_hours, month.pay], [20, 5, 20 * 94.5 + 5 * 140]);
+});
+
+test('drafts and other engineers are left out', () => {
+  const db = makeDb();
+  addTimesheet(db, { id: 1, status: 'draft', entries: [['2026-10-26', 8]] });
+  addTimesheet(db, { id: 2, userId: 64, entries: [['2026-10-26', 8]] });
+  assert.deepStrictEqual(getEngineerStatement(db, 63, 1).months, []);
+});
+
+test('imported historical invoices show as paid months', () => {
+  const db = makeDb();
+  db.prepare(`INSERT INTO invoices (project_id, invoice_number, period_start, total_hours, total_amount, notes)
+    VALUES (1, 'HIST-1006', '2026-01-01', 140.75, 14356.5, 'Historical import - Matt Holland - PO 1013874757'),
+           (1, 'HIST-2000', '2026-01-01', 10, 1020, 'Historical import - Ana Ruiz - PO 5005')`).run();
+  const [month] = getEngineerStatement(db, 63, 1).months;
+  assert.deepStrictEqual(month, {
+    month: '2026-01', st_hours: 140.75, ot_hours: 0, hours: 140.75, pay: 13300.88, paid_status: 'paid', historical: true,
+  });
+});
+
+test('the only engineer on a PO gets the whole remaining balance in hours', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO invoices (project_id, invoice_number, period_start, total_hours, total_amount) VALUES (1, '5035', '2026-03-01', 100, 10200)").run();
+  addTimesheet(db, { id: 1, entries: [['2026-04-01', 10]] });
+  const { remaining } = getEngineerStatement(db, 63, 1);
+  // 50,000 - 10,200 invoiced - 1,020 not yet invoiced = 38,780 => 380.2 hrs at $102
+  assert.deepStrictEqual(remaining, {
+    basis: 'sole', po_available: 38780, allocated_hours: null, used_hours: 10, hours: 380.2, pay: 35928.9, limited_by_po: false,
+  });
+});
+
+test('an engineer with an allocation gets allocation minus hours used', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO engineer_projects (user_id, project_id, pay_rate, bill_rate, max_hours) VALUES (64, 1, 80, 100, 50)").run();
+  db.prepare('UPDATE engineer_projects SET max_hours = 120 WHERE user_id = 63 AND project_id = 1').run();
+  addTimesheet(db, { id: 1, entries: [['2026-04-01', 20]] });
+  const { remaining } = getEngineerStatement(db, 63, 1);
+  assert.deepStrictEqual([remaining.basis, remaining.allocated_hours, remaining.used_hours, remaining.hours, remaining.pay],
+    ['allocation', 120, 20, 100, 9450]);
+});
+
+test('an allocation is capped by what the PO can still pay for', () => {
+  const db = makeDb();
+  db.prepare('UPDATE projects SET po_amount = 3060 WHERE id = 1').run();
+  db.prepare('UPDATE engineer_projects SET max_hours = 500 WHERE user_id = 63 AND project_id = 1').run();
+  const { remaining } = getEngineerStatement(db, 63, 1);
+  assert.deepStrictEqual([remaining.hours, remaining.limited_by_po], [30, true]);
+});
+
+test('a shared PO with no allocation has no remaining figure', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO engineer_projects (user_id, project_id, pay_rate, bill_rate, max_hours) VALUES (64, 1, 80, 100, 0)").run();
+  const { remaining } = getEngineerStatement(db, 63, 1);
+  assert.deepStrictEqual([remaining.basis, remaining.hours, remaining.pay], ['shared', null, null]);
+});
+
+test('refuses non-hourly projects and engineers not on the project', () => {
+  const db = makeDb();
+  assert.strictEqual(getEngineerStatement(db, 63, 2).error, 'not_hourly');
+  assert.strictEqual(getEngineerStatement(db, 64, 1).error, 'not_assigned');
+});
+
+test('options list each engineer with only their hourly projects', () => {
+  const db = makeDb();
+  assert.deepStrictEqual(listStatementOptions(db), [
+    { id: 63, name: 'Matt Holland', projects: [{ id: 1, name: 'Reliability', po_number: 'PO 5005', customer_name: 'Mercedes', status: 'active' }] },
+  ]);
+});

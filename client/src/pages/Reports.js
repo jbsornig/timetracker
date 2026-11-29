@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import CustomerRevenueReport from '../components/CustomerRevenueReport';
+import EngineerStatementReport from '../components/EngineerStatementReport';
 import PastDueStatements from '../components/PastDueStatements';
 
 function formatCurrency(amount) {
@@ -873,6 +874,12 @@ export default function Reports() {
             onClick={() => setActiveTab('customer-revenue')}
           >
             Customer Revenue
+          </button>
+          <button
+            className={`btn ${activeTab === 'engineer-statement' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveTab('engineer-statement')}
+          >
+            Engineer Statement
           </button>
           <button
             className={`btn ${activeTab === 'budget' ? 'btn-primary' : 'btn-secondary'}`}
@@ -1778,6 +1785,7 @@ export default function Reports() {
       )}
 
       {activeTab === 'customer-revenue' && <CustomerRevenueReport />}
+      {activeTab === 'engineer-statement' && <EngineerStatementReport />}
 
       {activeTab === 'budget' && (
         <div className="card">
