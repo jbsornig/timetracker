@@ -20,6 +20,7 @@ const hoursBudget = require('./hours-budget');
 const { parseMercedesItems, parseMercedesContact } = require('./mercedes-po');
 const passwordSetup = require('./password-setup');
 const { refreshInvoiceStatus } = require('./invoice-status');
+const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -3080,6 +3081,23 @@ app.delete('/api/invoices/:id/adjustments/:adjId', auth, adminOnly, lockClosedYe
   const updated = refreshInvoiceStatus(db, req.params.id);
 
   res.json({ success: true, status: updated.status });
+});
+
+// Move a stand-alone invoice (e.g. a historical import) to the project it belongs to
+app.post('/api/invoices/:id/move-project', auth, adminOnly, lockClosedYear.invoice, (req, res) => {
+  const targetProjectId = Number(req.body?.target_project_id);
+  if (!Number.isInteger(targetProjectId) || targetProjectId <= 0) {
+    return res.status(400).json({ error: 'target_project_id is required' });
+  }
+  try {
+    const db = getDb();
+    const result = db.transaction(() => moveInvoiceToProject(db, Number(req.params.id), targetProjectId))();
+    res.json({ success: true, ...result });
+  } catch (err) {
+    if (err instanceof InvoiceMoveError) return res.status(err.status).json({ error: err.message });
+    console.error('Invoice move failed:', err);
+    res.status(500).json({ error: 'The invoice could not be moved.' });
+  }
 });
 
 app.delete('/api/invoices/:id', auth, adminOnly, lockClosedYear.invoice, (req, res) => {
