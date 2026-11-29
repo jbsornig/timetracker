@@ -47,17 +47,34 @@ test('groups hours by month at the engineer pay rate and splits a week across mo
   assert.deepStrictEqual(totals, { st_hours: 18, ot_hours: 0, hours: 18, pay: 1701 });
 });
 
-test('a payroll payment covering the whole month marks it paid even if timesheets were not stamped', () => {
-  const db = makeDb();
+function addPayments(db, rows) {
   db.exec(`CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL, payment_date TEXT,
-    period_start TEXT, period_end TEXT)`);
-  db.prepare("INSERT INTO engineer_payments (user_id, amount, payment_date, period_start, period_end) VALUES (63, 945, '2026-04-24', '2026-03-01', '2026-03-31'), (63, 10, '2026-05-10', '2026-04-01', '2026-04-15')").run();
+    period_start TEXT, period_end TEXT, notes TEXT)`);
+  rows.forEach(r => db.prepare('INSERT INTO engineer_payments (user_id, amount, payment_date, period_start, period_end, notes) VALUES (63, ?, ?, ?, ?, ?)')
+    .run(r.amount, r.date, r.start, r.end, r.notes));
+}
+
+test('a historical-import payroll payment for the whole month marks it paid when timesheets were not stamped', () => {
+  const db = makeDb();
+  addPayments(db, [{ amount: 945, date: '2026-04-24', start: '2026-03-01', end: '2026-03-31', notes: 'Historical import - Payroll for 2026-03-01 to 2026-03-31' }]);
   addTimesheet(db, { id: 1, entries: [['2026-03-10', 10]] });
-  addTimesheet(db, { id: 2, entries: [['2026-04-20', 10]] });
-  assert.deepStrictEqual(getEngineerStatement(db, 63, 1).months.map(m => [m.month, m.paid_status]), [
-    ['2026-03', 'paid'],
-    ['2026-04', 'unpaid'],
-  ]);
+  assert.strictEqual(getEngineerStatement(db, 63, 1).months[0].paid_status, 'paid');
+});
+
+test('regular payroll is labeled by pay month, so it never marks the work month paid', () => {
+  const db = makeDb();
+  // Paid a month behind: the November payment is for October work.
+  addPayments(db, [{ amount: 945, date: '2026-11-24', start: '2026-11-01', end: '2026-11-30', notes: 'Payroll for 2026-11-01 to 2026-11-30' }]);
+  addTimesheet(db, { id: 1, entries: [['2026-11-02', 8]] });
+  assert.strictEqual(getEngineerStatement(db, 63, 1).months[0].paid_status, 'unpaid');
+});
+
+test('submitted hours that are not approved yet are flagged in their month', () => {
+  const db = makeDb();
+  addTimesheet(db, { id: 1, entries: [['2026-11-01', 5.75]] });
+  addTimesheet(db, { id: 2, status: 'submitted', entries: [['2026-11-03', 2.75]] });
+  const [month] = getEngineerStatement(db, 63, 1).months;
+  assert.deepStrictEqual([month.hours, month.awaiting_approval_hours, month.paid_status], [8.5, 2.75, 'unpaid']);
 });
 
 test('overtime is paid at the OT pay rate, or the straight rate when none is set', () => {
@@ -82,7 +99,7 @@ test('imported historical invoices show as paid months', () => {
            (1, 'HIST-2000', '2026-01-01', 10, 1020, 'Historical import - Ana Ruiz - PO 5005')`).run();
   const [month] = getEngineerStatement(db, 63, 1).months;
   assert.deepStrictEqual(month, {
-    month: '2026-01', st_hours: 140.75, ot_hours: 0, hours: 140.75, pay: 13300.88, paid_status: 'paid', historical: true,
+    month: '2026-01', st_hours: 140.75, ot_hours: 0, hours: 140.75, pay: 13300.88, paid_status: 'paid', awaiting_approval_hours: 0, historical: true,
   });
 });
 

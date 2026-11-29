@@ -106,7 +106,14 @@ function StatementBody({ statement }) {
                   {hasOvertime && <td style={{ ...MONO, textAlign: 'right' }}>{formatHours(m.ot_hours)}</td>}
                   <td style={{ ...MONO, textAlign: 'right' }}>{formatHours(m.hours)}</td>
                   <td style={{ ...MONO, textAlign: 'right' }}>{formatCurrency(m.pay)}</td>
-                  <td><span className={`badge ${PAID_BADGES[m.paid_status]}`}>{PAID_LABELS[m.paid_status]}</span></td>
+                  <td>
+                    <span className={`badge ${PAID_BADGES[m.paid_status]}`}>{PAID_LABELS[m.paid_status]}</span>
+                    {m.awaiting_approval_hours > 0 && (
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {formatHours(m.awaiting_approval_hours)} hrs awaiting approval
+                      </div>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

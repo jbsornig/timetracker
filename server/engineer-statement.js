@@ -34,7 +34,7 @@ function getAssignment(db, userId, projectId) {
 function getTimesheetMonths(db, userId, projectId) {
   const placeholders = COUNTED_STATUSES.map(() => '?').join(', ');
   const rows = db.prepare(`
-    SELECT ts.id AS timesheet_id, COALESCE(ts.ot_hours, 0) AS ot_hours, ts.paid_date,
+    SELECT ts.id AS timesheet_id, COALESCE(ts.ot_hours, 0) AS ot_hours, ts.paid_date, ts.status,
       substr(te.entry_date, 1, 7) AS month, SUM(te.hours) AS hours,
       (SELECT COALESCE(SUM(hours), 0) FROM timesheet_entries WHERE timesheet_id = ts.id) AS timesheet_hours
     FROM timesheets ts JOIN timesheet_entries te ON te.timesheet_id = ts.id
@@ -44,13 +44,14 @@ function getTimesheetMonths(db, userId, projectId) {
 
   return rows.reduce((months, row) => {
     const otShare = row.timesheet_hours > 0 ? Math.min(row.ot_hours, row.timesheet_hours) / row.timesheet_hours : 0;
-    const current = months[row.month] || { st_hours: 0, ot_hours: 0, paid_hours: 0 };
+    const current = months[row.month] || { st_hours: 0, ot_hours: 0, paid_hours: 0, awaiting_approval_hours: 0 };
     return {
       ...months,
       [row.month]: {
         st_hours: current.st_hours + row.hours * (1 - otShare),
         ot_hours: current.ot_hours + row.hours * otShare,
         paid_hours: current.paid_hours + (row.paid_date ? row.hours : 0),
+        awaiting_approval_hours: current.awaiting_approval_hours + (row.status === 'submitted' ? row.hours : 0),
       },
     };
   }, {});
@@ -71,18 +72,21 @@ function getLastDayOfMonth(month) {
   return `${month}-${String(new Date(year, mon, 0).getDate()).padStart(2, '0')}`;
 }
 
-// Early payroll was recorded as payments without stamping the timesheets paid.
-function isMonthCoveredByPayroll(db, userId, month) {
+// Payroll run in the app stamps timesheets paid, and its period is the PAY month (some
+// engineers are paid a month behind), so it can't vouch for a work month. Only the
+// historical-import payments, which were labeled by work month and never stamped
+// timesheets, are matched by period.
+function isMonthCoveredByHistoricalPayroll(db, userId, month) {
   const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'engineer_payments'").get();
   if (!hasTable) return false;
   return Boolean(db.prepare(`
     SELECT 1 FROM engineer_payments
-    WHERE user_id = ? AND period_start <= ? AND period_end >= ? LIMIT 1
+    WHERE user_id = ? AND period_start <= ? AND period_end >= ? AND notes LIKE 'Historical import%' LIMIT 1
   `).get(userId, `${month}-01`, getLastDayOfMonth(month)));
 }
 
 function markPayrollCoveredMonths(db, userId, months) {
-  return months.map(m => (m.paid_status !== 'paid' && isMonthCoveredByPayroll(db, userId, m.month)
+  return months.map(m => (m.paid_status !== 'paid' && isMonthCoveredByHistoricalPayroll(db, userId, m.month)
     ? { ...m, paid_status: 'paid' }
     : m));
 }
@@ -98,6 +102,7 @@ function buildMonths(timesheetMonths, historicalMonths, rates) {
       hours: roundHours(hours),
       pay: roundMoney(m.st_hours * rates.pay_rate + m.ot_hours * otRate),
       paid_status: getPaidStatus(m.paid_hours, hours),
+      awaiting_approval_hours: roundHours(m.awaiting_approval_hours),
       historical: false,
     };
   });
@@ -108,6 +113,7 @@ function buildMonths(timesheetMonths, historicalMonths, rates) {
     hours: roundHours(h.hours),
     pay: roundMoney(h.hours * rates.pay_rate),
     paid_status: 'paid',
+    awaiting_approval_hours: 0,
     historical: true,
   }));
   return [...fromHistory, ...fromTimesheets].sort((a, b) => a.month.localeCompare(b.month));
