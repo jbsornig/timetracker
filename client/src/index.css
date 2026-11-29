@@ -254,6 +254,42 @@ tr:hover td { background: var(--surface2); }
   .table-wrap { overflow: visible !important; }
 }
 
+/* ── ENGINEER STATEMENT ── */
+.statement-heading { margin-bottom: 14px; }
+.statement-heading h2 { margin: 0; font-size: 20px; }
+.statement-muted { font-size: 12px; color: var(--text-muted); }
+.statement-heading .statement-muted { font-size: 14px; margin-top: 2px; }
+.statement-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.statement-summary-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+.statement-summary-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); }
+.statement-summary-value { font-size: 20px; font-weight: 600; margin-top: 2px; }
+.statement-summary-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.statement-note { font-size: 12px; color: var(--text-muted); margin-bottom: 14px; }
+
+/* Print only the statement, compact enough for a year on one letter page */
+@media print {
+  @page { margin: 0.5in; }
+  body.printing-statement * { visibility: hidden; }
+  body.printing-statement .statement-print-root,
+  body.printing-statement .statement-print-root * { visibility: visible; }
+  body.printing-statement .statement-print-root .no-print { display: none !important; }
+  body.printing-statement .statement-print-root { position: absolute; left: 0; top: 0; width: 100%; color: #000; }
+  body.printing-statement .statement-heading { margin-bottom: 8px; }
+  body.printing-statement .statement-heading h2 { font-size: 14pt; }
+  body.printing-statement .statement-heading .statement-muted { font-size: 9pt; }
+  body.printing-statement .statement-summary { grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 4px; }
+  body.printing-statement .statement-summary-item { padding: 4px 6px; border-radius: 4px; border-color: #bbb; }
+  body.printing-statement .statement-summary-label { font-size: 6.5pt; letter-spacing: 0.3px; }
+  body.printing-statement .statement-summary-value { font-size: 11pt; }
+  body.printing-statement .statement-summary-sub { font-size: 7pt; }
+  body.printing-statement .statement-note { font-size: 8pt; margin-bottom: 8px; }
+  body.printing-statement .statement-table { font-size: 8.5pt !important; }
+  body.printing-statement .statement-table th,
+  body.printing-statement .statement-table td { padding: 3px 6px !important; }
+  body.printing-statement .statement-table .badge { padding: 0; font-size: 8pt; background: none !important; color: #000 !important; }
+  body.printing-statement .statement-table .statement-muted { font-size: 7pt; }
+}
+
 /* ── RESPONSIVE ── */
 @media (max-width: 768px) {
   /* Prevent horizontal overflow */

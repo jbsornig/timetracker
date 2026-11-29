@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const Database = require('better-sqlite3');
-const { getEngineerStatement, listStatementOptions } = require('./engineer-statement');
+const { getEngineerStatement, listStatementOptions, toEngineerView } = require('./engineer-statement');
 
 function makeDb() {
   const db = new Database(':memory:');
@@ -166,4 +166,21 @@ test('options list each engineer with only their hourly projects', () => {
   assert.deepStrictEqual(listStatementOptions(db), [
     { id: 63, name: 'Matt Holland', projects: [{ id: 1, name: 'Reliability', po_number: 'PO 5005', customer_name: 'Mercedes', status: 'active' }] },
   ]);
+});
+
+test('options can be limited to one engineer', () => {
+  const db = makeDb();
+  db.prepare("INSERT INTO engineer_projects (user_id, project_id, pay_rate, bill_rate) VALUES (64, 1, 80, 100)").run();
+  assert.deepStrictEqual(listStatementOptions(db, 64).map(e => e.name), ['Ana Ruiz']);
+});
+
+test('the engineer view leaves out bill rates and PO dollars', () => {
+  const db = makeDb();
+  addTimesheet(db, { id: 1, entries: [['2026-04-01', 10]] });
+  const view = toEngineerView(getEngineerStatement(db, 63, 1));
+  const text = JSON.stringify(view);
+  assert.ok(!/bill_rate|po_available|po_amount/.test(text), text);
+  assert.deepStrictEqual(view.rates, { pay_rate: 94.5, ot_pay_rate: 0, max_hours: 0 });
+  assert.deepStrictEqual([view.remaining.basis, view.remaining.hours, view.remaining.pay], ['sole', 480.2, 45378.9]);
+  assert.strictEqual(view.months.length, 1);
 });

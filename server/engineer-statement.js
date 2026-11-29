@@ -201,16 +201,25 @@ function getEngineerStatement(db, userId, projectId) {
   };
 }
 
-function listStatementOptions(db) {
+// What an engineer may see about their own statement: no customer bill rate and no
+// PO dollar figures, only hours and their own pay.
+function toEngineerView(statement) {
+  const { bill_rate: _billRate, ...rates } = statement.rates;
+  const { po_amount: _poAmount, ...project } = statement.project;
+  const { po_available: _poAvailable, ...remaining } = statement.remaining;
+  return { ...statement, rates, project, remaining };
+}
+
+function listStatementOptions(db, userId = null) {
   const rows = db.prepare(`
     SELECT u.id AS user_id, u.name AS engineer_name, p.id, p.name, p.po_number, p.status, c.name AS customer_name
     FROM engineer_projects ep
     JOIN users u ON u.id = ep.user_id
     JOIN projects p ON p.id = ep.project_id
     JOIN customers c ON c.id = p.customer_id
-    WHERE p.project_type = 'hourly'
+    WHERE p.project_type = 'hourly' AND (? IS NULL OR u.id = ?)
     ORDER BY u.name, c.name, p.name
-  `).all();
+  `).all(userId, userId);
   const byEngineer = rows.reduce((map, row) => {
     const current = map.get(row.user_id) || { id: row.user_id, name: row.engineer_name, projects: [] };
     const project = { id: row.id, name: row.name, po_number: row.po_number, customer_name: row.customer_name, status: row.status };
@@ -219,4 +228,4 @@ function listStatementOptions(db) {
   return [...byEngineer.values()];
 }
 
-module.exports = { getEngineerStatement, listStatementOptions };
+module.exports = { getEngineerStatement, listStatementOptions, toEngineerView };

@@ -2,6 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 
+// Remaining hours or pay from the engineer's statement; null means no allocation set.
+function StatementRemaining({ value, sub }) {
+  if (value === null) {
+    return <span style={{ color: '#94a3b8', fontSize: 13 }} title="No allocation set for you on this shared project">—</span>;
+  }
+  const isZero = /^\$?0(\.0+)?( hrs)?$/.test(value.replace(/,/g, ''));
+  return (
+    <div>
+      <div style={{ fontSize: 15, fontWeight: 600, color: isZero ? '#ef4444' : '#10b981' }}>{value}</div>
+      <div style={{ fontSize: 11, color: '#94a3b8' }}>{sub}</div>
+    </div>
+  );
+}
+
 export default function Dashboard({ setPage }) {
   const { user } = useAuth();
   const [projects, setProjects] = useState([]);
@@ -470,6 +484,8 @@ export default function Dashboard({ setPage }) {
                   const totalEarnings = p.budgeted_hours ? payRate * p.budgeted_hours : null;
                   const earnedSoFar = payRate * approved;
                   const earningsRemaining = totalEarnings ? totalEarnings - earnedSoFar : null;
+                  // Hourly projects: same figures as the statement on My Earnings
+                  const statement = p.statement_remaining;
 
                   return (
                     <tr key={p.id}>
@@ -507,6 +523,9 @@ export default function Dashboard({ setPage }) {
                               <span style={{ color: '#64748b', fontSize: 13 }}>Fixed Price</span>
                             );
                           })()
+                        ) : statement ? (
+                          <StatementRemaining value={statement.hours === null ? null : `${statement.hours.toFixed(1)} hrs`}
+                            sub={`${statement.used_hours.toFixed(1)} hrs used`} />
                         ) : p.budgeted_hours ? (
                           <div>
                             <div style={{ fontSize: 15, fontWeight: 600, color: hoursRemaining < 0 ? '#ef4444' : '#10b981' }}>
@@ -523,6 +542,9 @@ export default function Dashboard({ setPage }) {
                       <td style={{ minWidth: 140 }}>
                         {p.project_type === 'fixed_price' ? (
                           <span style={{ color: '#64748b', fontSize: 13 }}>—</span>
+                        ) : statement ? (
+                          <StatementRemaining value={statement.pay === null ? null : formatCurrency(statement.pay)}
+                            sub="at your straight-time rate" />
                         ) : earningsRemaining !== null ? (
                           <div>
                             <div style={{ fontSize: 15, fontWeight: 600, color: earningsRemaining <= 0 ? '#ef4444' : '#10b981' }}>

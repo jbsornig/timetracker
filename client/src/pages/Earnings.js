@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 import DataExportControls from '../components/DataExportControls';
+import MyStatement from '../components/MyStatement';
 
 const PAYMENTS_NOTE = 'Payments are listed by the pay period they cover, not the date they were paid.';
 
@@ -275,6 +276,8 @@ export default function Earnings() {
           <div className="stat-sub">based on approved sheets</div>
         </div>
       </div>
+
+      <MyStatement />
 
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title">Generate Printable Report</div>

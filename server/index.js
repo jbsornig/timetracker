@@ -917,6 +917,15 @@ app.delete('/api/customers/:customerId/contacts/:id', auth, adminOnly, (req, res
 
 // ─── PROJECTS ────────────────────────────────────────────────────────────────
 
+// Hourly projects on the engineer dashboard use the same remaining hours/pay as their
+// statement (counts imported months, not-yet-invoiced time and allocations).
+function withStatementRemaining(db, userId, project) {
+  if (project.project_type !== 'hourly') return project;
+  const statement = engineerStatement.getEngineerStatement(db, userId, project.id);
+  if (statement.error) return project;
+  return { ...project, statement_remaining: engineerStatement.toEngineerView(statement).remaining };
+}
+
 app.get('/api/projects', auth, (req, res) => {
   const db = getDb();
   let projects;
@@ -1021,6 +1030,7 @@ app.get('/api/projects', auth, (req, res) => {
       WHERE p.status = 'active'
       ORDER BY c.name, p.name
     `).all(req.user.id, req.user.id, req.user.id, req.user.id);
+    projects = projects.map(project => withStatementRemaining(db, req.user.id, project));
   }
   res.json(projects);
 });
@@ -6725,9 +6735,7 @@ app.get('/api/reports/engineer-statement/options', auth, adminOnly, (req, res) =
   res.json(engineerStatement.listStatementOptions(getDb()));
 });
 
-app.get('/api/reports/engineer-statement', auth, adminOnly, (req, res) => {
-  const userId = Number(req.query.user_id);
-  const projectId = Number(req.query.project_id);
+function sendStatement(res, userId, projectId, view = (statement) => statement) {
   if (!Number.isInteger(userId) || !Number.isInteger(projectId)) {
     return res.status(400).json({ error: 'user_id and project_id are required' });
   }
@@ -6736,7 +6744,21 @@ app.get('/api/reports/engineer-statement', auth, adminOnly, (req, res) => {
     const [status, message] = STATEMENT_ERRORS[statement.error];
     return res.status(status).json({ error: message });
   }
-  res.json(statement);
+  res.json(view(statement));
+}
+
+app.get('/api/reports/engineer-statement', auth, adminOnly, (req, res) => {
+  sendStatement(res, Number(req.query.user_id), Number(req.query.project_id));
+});
+
+// The signed-in engineer's own statements, without bill rates or PO dollars
+app.get('/api/my/engineer-statement/projects', auth, (req, res) => {
+  const [mine] = engineerStatement.listStatementOptions(getDb(), req.user.id);
+  res.json(mine ? mine.projects : []);
+});
+
+app.get('/api/my/engineer-statement', auth, (req, res) => {
+  sendStatement(res, req.user.id, Number(req.query.project_id), engineerStatement.toEngineerView);
 });
 
 app.get('/api/reports/profitability', auth, adminOnly, (req, res) => {
