@@ -273,21 +273,24 @@ tr:hover td { background: var(--surface2); }
   #statement-print-container { display: none; }
   body.printing-statement #statement-print-container { display: block; }
   body.printing-statement .statement-print-root .no-print { display: none !important; }
-  body.printing-statement .statement-print-root { color: #000; }
-  body.printing-statement .statement-heading { margin-bottom: 8px; }
-  body.printing-statement .statement-heading h2 { font-size: 14pt; }
-  body.printing-statement .statement-heading .statement-muted { font-size: 9pt; }
-  body.printing-statement .statement-summary { grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 4px; }
-  body.printing-statement .statement-summary-item { padding: 4px 6px; border-radius: 4px; border-color: #bbb; }
-  body.printing-statement .statement-summary-label { font-size: 6.5pt; letter-spacing: 0.3px; }
-  body.printing-statement .statement-summary-value { font-size: 11pt; }
-  body.printing-statement .statement-summary-sub { font-size: 7pt; }
-  body.printing-statement .statement-note { font-size: 8pt; margin-bottom: 8px; }
-  body.printing-statement .statement-table { font-size: 8.5pt !important; }
+  body.printing-statement .statement-print-root { color: #000; max-width: 6.5in; margin: 0 auto; }
+  body.printing-statement .statement-heading { margin-bottom: 6px; }
+  body.printing-statement .statement-heading h2 { font-size: 12pt; }
+  body.printing-statement .statement-heading .statement-muted { font-size: 8pt; margin-top: 1px; }
+  body.printing-statement .statement-summary { grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 3px; }
+  body.printing-statement .statement-summary-item { padding: 3px 5px; border-radius: 3px; border-color: #bbb; }
+  body.printing-statement .statement-summary-label { font-size: 5.5pt; letter-spacing: 0.2px; }
+  body.printing-statement .statement-summary-value { font-size: 9pt; margin-top: 1px; }
+  body.printing-statement .statement-summary-sub { font-size: 6pt; margin-top: 0; }
+  body.printing-statement .statement-note { font-size: 7pt; margin-bottom: 6px; }
+  body.printing-statement .statement-table,
   body.printing-statement .statement-table th,
-  body.printing-statement .statement-table td { padding: 3px 6px !important; }
-  body.printing-statement .statement-table .badge { padding: 0; font-size: 8pt; background: none !important; color: #000 !important; }
-  body.printing-statement .statement-table .statement-muted { font-size: 7pt; }
+  body.printing-statement .statement-table td { font-size: 7.5pt !important; }
+  body.printing-statement .statement-table th { font-size: 6.5pt !important; letter-spacing: 0.3px; }
+  body.printing-statement .statement-table th,
+  body.printing-statement .statement-table td { padding: 2px 6px !important; line-height: 1.3; }
+  body.printing-statement .statement-table .badge { padding: 0; font-size: 7pt; background: none !important; color: #000 !important; }
+  body.printing-statement .statement-table .statement-muted { font-size: 6pt; margin-top: 0; }
 }
 
 /* ── RESPONSIVE ── */
