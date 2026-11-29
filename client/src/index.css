@@ -269,11 +269,11 @@ tr:hover td { background: var(--surface2); }
 /* Print only the statement, compact enough for a year on one letter page */
 @media print {
   @page { margin: 0.5in; }
-  body.printing-statement * { visibility: hidden; }
-  body.printing-statement .statement-print-root,
-  body.printing-statement .statement-print-root * { visibility: visible; }
+  body.printing-statement > *:not(#statement-print-container) { display: none !important; }
+  #statement-print-container { display: none; }
+  body.printing-statement #statement-print-container { display: block; }
   body.printing-statement .statement-print-root .no-print { display: none !important; }
-  body.printing-statement .statement-print-root { position: absolute; left: 0; top: 0; width: 100%; color: #000; }
+  body.printing-statement .statement-print-root { color: #000; }
   body.printing-statement .statement-heading { margin-bottom: 8px; }
   body.printing-statement .statement-heading h2 { font-size: 14pt; }
   body.printing-statement .statement-heading .statement-muted { font-size: 9pt; }

@@ -8,7 +8,7 @@ const MONO = { fontFamily: 'DM Mono, monospace' };
 const PAID_LABELS = { paid: 'Paid', partial: 'Partly paid', unpaid: 'Not yet paid' };
 const PAID_BADGES = { paid: 'badge-approved', partial: 'badge-warning', unpaid: 'badge-draft' };
 const PRINT_CLASS = 'printing-statement';
-const PRINT_CLEANUP_MS = 1000;
+const PRINT_CONTAINER_ID = 'statement-print-container';
 
 export function formatCurrency(amount) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount || 0);
@@ -28,13 +28,24 @@ export function getProjectLabel(project) {
   return `${project.customer_name} — ${project.name}${closed}`;
 }
 
-// Prints only the statement, in a compact one-page layout (see .printing-statement in index.css).
+// Prints only the statement, in a compact one-page layout (see .printing-statement in
+// index.css). The statement is copied into its own container at the top of <body> and
+// everything else is display:none, so the rest of the page can't add blank pages.
 export function printStatement() {
-  const cleanup = () => document.body.classList.remove(PRINT_CLASS);
+  const source = document.querySelector('.statement-print-root');
+  if (!source) return;
+  document.getElementById(PRINT_CONTAINER_ID)?.remove();
+  const container = document.createElement('div');
+  container.id = PRINT_CONTAINER_ID;
+  container.appendChild(source.cloneNode(true));
+  document.body.appendChild(container);
   document.body.classList.add(PRINT_CLASS);
-  window.addEventListener('afterprint', cleanup, { once: true });
+  // Both only take effect when printing, so cleaning up late (or never) is harmless on screen.
+  window.addEventListener('afterprint', () => {
+    document.body.classList.remove(PRINT_CLASS);
+    container.remove();
+  }, { once: true });
   window.print();
-  setTimeout(cleanup, PRINT_CLEANUP_MS);
 }
 
 // Safe for the engineer to read and to print: hours only, no rates or dollars of the customer.
