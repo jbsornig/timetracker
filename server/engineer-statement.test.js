@@ -7,7 +7,8 @@ function makeDb() {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT);
-    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT DEFAULT 'engineer', active INTEGER DEFAULT 1);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, role TEXT DEFAULT 'engineer', active INTEGER DEFAULT 1,
+      pay_delay_months INTEGER DEFAULT 0);
     CREATE TABLE projects (id INTEGER PRIMARY KEY, customer_id INTEGER, name TEXT, po_number TEXT, po_amount REAL,
       project_type TEXT, status TEXT DEFAULT 'active', overtime_type TEXT, hours_plan TEXT);
     CREATE TABLE engineer_projects (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, pay_rate REAL,
@@ -49,7 +50,7 @@ test('groups hours by month at the engineer pay rate and splits a week across mo
 
 function addPayments(db, rows) {
   db.exec(`CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL, payment_date TEXT,
-    period_start TEXT, period_end TEXT, notes TEXT)`);
+    period_start TEXT, period_end TEXT, notes TEXT, payment_type TEXT DEFAULT 'payroll')`);
   rows.forEach(r => db.prepare('INSERT INTO engineer_payments (user_id, amount, payment_date, period_start, period_end, notes) VALUES (63, ?, ?, ?, ?, ?)')
     .run(r.amount, r.date, r.start, r.end, r.notes));
 }
@@ -61,12 +62,27 @@ test('a historical-import payroll payment for the whole month marks it paid when
   assert.strictEqual(getEngineerStatement(db, 63, 1).months[0].paid_status, 'paid');
 });
 
-test('regular payroll is labeled by pay month, so it never marks the work month paid', () => {
+test('an engineer paid a month behind: the November payroll pays October, not November', () => {
   const db = makeDb();
-  // Paid a month behind: the November payment is for October work.
+  db.prepare('UPDATE users SET pay_delay_months = 1 WHERE id = 63').run();
   addPayments(db, [{ amount: 945, date: '2026-11-24', start: '2026-11-01', end: '2026-11-30', notes: 'Payroll for 2026-11-01 to 2026-11-30' }]);
-  addTimesheet(db, { id: 1, entries: [['2026-11-02', 8]] });
-  assert.strictEqual(getEngineerStatement(db, 63, 1).months[0].paid_status, 'unpaid');
+  addTimesheet(db, { id: 1, entries: [['2026-10-20', 8]] });
+  addTimesheet(db, { id: 2, entries: [['2026-11-02', 8]] });
+  assert.deepStrictEqual(getEngineerStatement(db, 63, 1).months.map(m => [m.month, m.paid_status]), [
+    ['2026-10', 'paid'],
+    ['2026-11', 'unpaid'],
+  ]);
+});
+
+test('an engineer paid in the same month: the March payroll pays March', () => {
+  const db = makeDb();
+  addPayments(db, [{ amount: 945, date: '2026-04-06', start: '2026-03-01', end: '2026-03-31', notes: 'ACH payroll for 2026-03-01 to 2026-03-31' }]);
+  addTimesheet(db, { id: 1, entries: [['2026-03-10', 10]] });
+  addTimesheet(db, { id: 2, entries: [['2026-04-10', 10]] });
+  assert.deepStrictEqual(getEngineerStatement(db, 63, 1).months.map(m => [m.month, m.paid_status]), [
+    ['2026-03', 'paid'],
+    ['2026-04', 'unpaid'],
+  ]);
 });
 
 test('submitted hours that are not approved yet are flagged in their month', () => {

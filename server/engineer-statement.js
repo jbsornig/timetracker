@@ -24,7 +24,7 @@ function getPaidStatus(paidHours, totalHours) {
 
 function getAssignment(db, userId, projectId) {
   return db.prepare(`
-    SELECT ep.*, u.name AS engineer_name
+    SELECT ep.*, u.name AS engineer_name, COALESCE(u.pay_delay_months, 0) AS pay_delay_months
     FROM engineer_projects ep JOIN users u ON u.id = ep.user_id
     WHERE ep.user_id = ? AND ep.project_id = ?
   `).get(userId, projectId);
@@ -72,21 +72,34 @@ function getLastDayOfMonth(month) {
   return `${month}-${String(new Date(year, mon, 0).getDate()).padStart(2, '0')}`;
 }
 
-// Payroll run in the app stamps timesheets paid, and its period is the PAY month (some
-// engineers are paid a month behind), so it can't vouch for a work month. Only the
-// historical-import payments, which were labeled by work month and never stamped
-// timesheets, are matched by period.
-function isMonthCoveredByHistoricalPayroll(db, userId, month) {
-  const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'engineer_payments'").get();
-  if (!hasTable) return false;
+function shiftMonth(month, offset) {
+  const [year, mon] = month.split('-').map(Number);
+  const shifted = new Date(year, mon - 1 + offset, 1);
+  return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function hasPaymentCovering(db, userId, month, historical) {
   return Boolean(db.prepare(`
     SELECT 1 FROM engineer_payments
-    WHERE user_id = ? AND period_start <= ? AND period_end >= ? AND notes LIKE 'Historical import%' LIMIT 1
+    WHERE user_id = ? AND payment_type = 'payroll' AND period_start <= ? AND period_end >= ?
+      AND COALESCE(notes, '') ${historical ? '' : 'NOT'} LIKE 'Historical import%'
+    LIMIT 1
   `).get(userId, `${month}-01`, getLastDayOfMonth(month)));
 }
 
-function markPayrollCoveredMonths(db, userId, months) {
-  return months.map(m => (m.paid_status !== 'paid' && isMonthCoveredByHistoricalPayroll(db, userId, m.month)
+// Timesheets aren't always stamped paid (early payroll), so a payroll payment also
+// vouches for a month. Its period is the PAY month: an engineer paid N months behind
+// (users.pay_delay_months) is paid for work month M by the payroll for M + N.
+// Historical-import payments were labeled by work month, so they are never shifted.
+function isMonthCoveredByPayroll(db, userId, month, payDelayMonths) {
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'engineer_payments'").get();
+  if (!hasTable) return false;
+  return hasPaymentCovering(db, userId, month, true)
+    || hasPaymentCovering(db, userId, shiftMonth(month, payDelayMonths), false);
+}
+
+function markPayrollCoveredMonths(db, userId, payDelayMonths, months) {
+  return months.map(m => (m.paid_status !== 'paid' && isMonthCoveredByPayroll(db, userId, m.month, payDelayMonths)
     ? { ...m, paid_status: 'paid' }
     : m));
 }
@@ -171,7 +184,7 @@ function getEngineerStatement(db, userId, projectId) {
     ot_pay_rate: assignment.ot_pay_rate || 0,
     bill_rate: assignment.bill_rate || 0,
   };
-  const months = markPayrollCoveredMonths(db, userId, buildMonths(
+  const months = markPayrollCoveredMonths(db, userId, assignment.pay_delay_months || 0, buildMonths(
     getTimesheetMonths(db, userId, projectId),
     getHistoricalMonths(db, assignment.engineer_name, projectId),
     rates,
