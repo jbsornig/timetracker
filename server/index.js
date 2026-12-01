@@ -26,6 +26,7 @@ const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carry
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
+const { toAdminSettings, toSavableSettings } = require('./admin-settings');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -433,7 +434,7 @@ app.get('/api/settings', auth, adminOnly, (req, res) => {
   for (const row of rows) {
     settings[row.key] = row.value;
   }
-  res.json(settings);
+  res.json(toAdminSettings(settings));
 });
 
 app.put('/api/settings', auth, adminOnly, (req, res) => {
@@ -441,7 +442,7 @@ app.put('/api/settings', auth, adminOnly, (req, res) => {
   const update = db.prepare('UPDATE settings SET value = ? WHERE key = ?');
   const insert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
   const txn = db.transaction(() => {
-    for (const [key, value] of Object.entries(req.body)) {
+    for (const [key, value] of Object.entries(toSavableSettings(req.body))) {
       const existing = db.prepare('SELECT id FROM settings WHERE key = ?').get(key);
       if (existing) {
         update.run(value, key);

@@ -155,8 +155,9 @@ export default function Settings() {
   const loadSettings = async () => {
     try {
       const data = await apiFetch('/settings');
-      setSettings((prev) => ({ ...prev, ...data, smtp_password: '' }));
-      setHasExistingPassword(!!data.smtp_password);
+      const { smtp_password_set: passwordSaved, ...loaded } = data;
+      setSettings((prev) => ({ ...prev, ...loaded, smtp_password: '' }));
+      setHasExistingPassword(Boolean(passwordSaved));
       setSmtpPasswordChanged(false);
     } catch (e) {
       setError(e.message);
