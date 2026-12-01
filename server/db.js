@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { migratePoLineBilling } = require('./po-line-billing');
 const { migratePasswordSetup } = require('./password-setup');
+const vendorBillPayments = require('./vendor-bill-payments');
 
 // Use persistent disk in production if available
 let DATA_DIR = __dirname;
@@ -925,6 +926,8 @@ function initSchema() {
       FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders(id) ON DELETE CASCADE
     )
   `);
+
+  vendorBillPayments.createTables(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_po_lines (

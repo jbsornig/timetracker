@@ -23,6 +23,7 @@ const { refreshInvoiceStatus } = require('./invoice-status');
 const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
+const vendorBillPayments = require('./vendor-bill-payments');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -38,6 +39,7 @@ const lockClosedYear = {
   engineerPayment: yearClose.rejectClosedYear(getDb, yearClose.engineerPaymentDates),
   markPaid: yearClose.rejectClosedYear(getDb, yearClose.markPaidDates),
   writeoff: yearClose.rejectClosedYear(getDb, yearClose.writeoffDates),
+  vendorBillPayment: yearClose.rejectClosedYear(getDb, vendorBillPayments.paymentDates),
 };
 
 const crypto = require('crypto');
@@ -8128,8 +8130,63 @@ app.delete('/api/vendors/:id', auth, adminOnly, (req, res) => {
   const db = getDb();
   const pos = db.prepare('SELECT COUNT(*) as count FROM purchase_orders WHERE vendor_id = ?').get(req.params.id);
   if (pos.count > 0) return res.status(400).json({ error: 'Cannot delete vendor with existing purchase orders' });
+  if (vendorBillPayments.countForVendor(db, req.params.id) > 0) {
+    return res.status(400).json({ error: 'Cannot delete vendor with recorded bill payments' });
+  }
   db.prepare('DELETE FROM vendors WHERE id = ?').run(req.params.id);
   res.json({ message: 'Vendor deleted' });
+});
+
+// ─── VENDOR BILL PAYMENTS ────────────────────────────────────────────────────
+// Bills paid without a purchase order, each with a printable remittance advice
+
+function sendBillPaymentError(res, error) {
+  if (error instanceof vendorBillPayments.BillPaymentError) {
+    return res.status(error.status).json({ error: error.message });
+  }
+  console.error('Vendor bill payment failed', error);
+  return res.status(500).json({ error: 'Could not save the bill payment' });
+}
+
+app.get('/api/vendor-bill-payments', auth, adminOnly, (req, res) => {
+  const vendorId = req.query.vendor_id ? Number(req.query.vendor_id) : null;
+  res.json(vendorBillPayments.listPayments(getDb(), { vendorId }));
+});
+
+app.get('/api/vendor-bill-payments/:id', auth, adminOnly, (req, res) => {
+  const db = getDb();
+  const payment = vendorBillPayments.getPayment(db, req.params.id);
+  if (!payment) return res.status(404).json({ error: 'Bill payment not found' });
+  const settings = {};
+  db.prepare('SELECT key, value FROM settings').all().forEach(r => { settings[r.key] = r.value; });
+  res.json({ payment, settings });
+});
+
+app.post('/api/vendor-bill-payments', auth, adminOnly, lockClosedYear.vendorBillPayment, (req, res) => {
+  try {
+    const id = vendorBillPayments.createPayment(getDb(), req.body || {});
+    res.json({ success: true, id });
+  } catch (error) {
+    sendBillPaymentError(res, error);
+  }
+});
+
+app.put('/api/vendor-bill-payments/:id', auth, adminOnly, lockClosedYear.vendorBillPayment, (req, res) => {
+  try {
+    vendorBillPayments.updatePayment(getDb(), Number(req.params.id), req.body || {});
+    res.json({ success: true });
+  } catch (error) {
+    sendBillPaymentError(res, error);
+  }
+});
+
+app.delete('/api/vendor-bill-payments/:id', auth, adminOnly, lockClosedYear.vendorBillPayment, (req, res) => {
+  try {
+    vendorBillPayments.deletePayment(getDb(), Number(req.params.id));
+    res.json({ success: true });
+  } catch (error) {
+    sendBillPaymentError(res, error);
+  }
 });
 
 // Purchase Orders CRUD

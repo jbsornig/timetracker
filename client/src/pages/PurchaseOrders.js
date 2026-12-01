@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
+import BillPayments from '../components/BillPayments';
 import { getLocalToday } from '../local-date';
 
 function formatCurrency(amount) {
@@ -719,9 +720,11 @@ export default function PurchaseOrders() {
       <h2 style={{ margin: '0 0 16px', fontSize: 20, color: '#1e293b' }}>Purchase Orders</h2>
       <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
         <button style={tabStyle(activeTab === 'orders')} onClick={() => setActiveTab('orders')}>Purchase Orders</button>
+        <button style={tabStyle(activeTab === 'bills')} onClick={() => setActiveTab('bills')}>Bill Payments</button>
         <button style={tabStyle(activeTab === 'vendors')} onClick={() => setActiveTab('vendors')}>Vendors</button>
       </div>
       {activeTab === 'orders' && <PurchaseOrdersTab />}
+      {activeTab === 'bills' && <BillPayments />}
       {activeTab === 'vendors' && <VendorsTab />}
     </div>
   );

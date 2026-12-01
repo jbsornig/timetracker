@@ -1,4 +1,5 @@
 import React from 'react';
+import { printSection } from '../print-section';
 
 // One engineer's statement for one hourly project: hours and pay by month at their own
 // rate, plus what's left. Shared by the admin report and the engineer's Earnings page.
@@ -28,24 +29,9 @@ export function getProjectLabel(project) {
   return `${project.customer_name} — ${project.name}${closed}`;
 }
 
-// Prints only the statement, in a compact one-page layout (see .printing-statement in
-// index.css). The statement is copied into its own container at the top of <body> and
-// everything else is display:none, so the rest of the page can't add blank pages.
+// Prints only the statement, in a compact one-page layout (see .printing-statement in index.css)
 export function printStatement() {
-  const source = document.querySelector('.statement-print-root');
-  if (!source) return;
-  document.getElementById(PRINT_CONTAINER_ID)?.remove();
-  const container = document.createElement('div');
-  container.id = PRINT_CONTAINER_ID;
-  container.appendChild(source.cloneNode(true));
-  document.body.appendChild(container);
-  document.body.classList.add(PRINT_CLASS);
-  // Both only take effect when printing, so cleaning up late (or never) is harmless on screen.
-  window.addEventListener('afterprint', () => {
-    document.body.classList.remove(PRINT_CLASS);
-    container.remove();
-  }, { once: true });
-  window.print();
+  printSection(document.querySelector('.statement-print-root'), { bodyClass: PRINT_CLASS, containerId: PRINT_CONTAINER_ID });
 }
 
 // Safe for the engineer to read and to print: hours only, no rates or dollars of the customer.
