@@ -24,6 +24,7 @@ const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const vendorBillPayments = require('./vendor-bill-payments');
+const remittanceEmail = require('./remittance-email');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -8157,9 +8158,56 @@ app.get('/api/vendor-bill-payments/:id', auth, adminOnly, (req, res) => {
   const db = getDb();
   const payment = vendorBillPayments.getPayment(db, req.params.id);
   if (!payment) return res.status(404).json({ error: 'Bill payment not found' });
-  const settings = {};
-  db.prepare('SELECT key, value FROM settings').all().forEach(r => { settings[r.key] = r.value; });
-  res.json({ payment, settings });
+  res.json({ payment, settings: remittanceEmail.publicSettings(loadSettings(db)) });
+});
+
+function loadSettings(db) {
+  return Object.fromEntries(db.prepare('SELECT key, value FROM settings').all().map(r => [r.key, r.value]));
+}
+
+// Emails the remittance advice as a PDF. Nothing is sent unless the admin presses Send.
+app.post('/api/vendor-bill-payments/:id/email', auth, adminOnly, async (req, res) => {
+  const db = getDb();
+  const payment = vendorBillPayments.getPayment(db, req.params.id);
+  if (!payment) return res.status(404).json({ error: 'Bill payment not found' });
+  const settings = loadSettings(db);
+  if (!settings.smtp_email || !settings.smtp_password) {
+    return res.status(400).json({ error: 'Email not configured. Set up SMTP in Settings.' });
+  }
+
+  let recipients;
+  try {
+    recipients = remittanceEmail.validateRecipients(req.body || {});
+  } catch (error) {
+    if (error instanceof remittanceEmail.RemittanceEmailError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  const { toList, ccList, note } = recipients;
+
+  try {
+    const browser = await invoicePdf.launchPdfBrowser();
+    let pdf;
+    try {
+      pdf = await invoicePdf.renderPdf(browser, remittanceEmail.buildRemittanceHtml({ payment, settings }), remittanceEmail.REMITTANCE_PDF_OPTIONS);
+    } finally {
+      await browser.close();
+    }
+    const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: settings.smtp_email, pass: settings.smtp_password } });
+    await transporter.sendMail({
+      from: settings.smtp_email,
+      to: toList.join(', '),
+      cc: ccList.length > 0 ? ccList.join(', ') : undefined,
+      subject: remittanceEmail.buildRemittanceSubject({ payment, settings }),
+      html: remittanceEmail.buildRemittanceEmailHtml({ payment, settings, note }),
+      attachments: [{ filename: remittanceEmail.buildRemittanceFilename(payment), content: pdf, contentType: 'application/pdf' }],
+    });
+    vendorBillPayments.recordEmailed(db, payment.id, toList.join(', '));
+    const copied = ccList.length ? ` (CC: ${ccList.join(', ')})` : '';
+    res.json({ success: true, message: `Remittance emailed to ${toList.join(', ')}${copied}` });
+  } catch (err) {
+    console.error('Failed to email remittance:', err);
+    res.status(500).json({ error: 'Failed to send email: ' + err.message });
+  }
 });
 
 app.post('/api/vendor-bill-payments', auth, adminOnly, lockClosedYear.vendorBillPayment, (req, res) => {

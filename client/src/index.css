@@ -331,9 +331,24 @@ tr:hover td { background: var(--surface2); }
   body.printing-remittance > *:not(#remittance-print-container) { display: none !important; }
   #remittance-print-container { display: none; }
   body.printing-remittance #remittance-print-container { display: block; }
-  body.printing-remittance .remittance-print-root { font-size: 10pt; max-width: none; }
+  /* Compact, like a business letter: narrower than the page with room around it */
+  body.printing-remittance .remittance-print-root { font-size: 9pt; line-height: 1.35; max-width: 6.5in; }
+  body.printing-remittance .remittance-header { padding-bottom: 8px; margin-bottom: 12px; border-bottom-width: 1.5px; }
+  body.printing-remittance .remittance-company { font-size: 8pt; gap: 10px; }
+  body.printing-remittance .remittance-logo { height: 34px; }
+  body.printing-remittance .remittance-company-name { font-size: 11pt; }
+  body.printing-remittance .remittance-title { font-size: 14pt; letter-spacing: 0.8px; }
+  body.printing-remittance .remittance-boxes { gap: 12px; margin-bottom: 12px; }
+  body.printing-remittance .remittance-box { padding: 6px 9px; border-radius: 4px; }
+  body.printing-remittance .remittance-box-label { font-size: 7pt; margin-bottom: 2px; }
+  body.printing-remittance .remittance-vendor-name { font-size: 10pt; }
+  body.printing-remittance .remittance-intro { margin-bottom: 8px; }
+  body.printing-remittance .remittance-notes { margin-bottom: 12px; }
+  body.printing-remittance .remittance-footer { font-size: 8pt; padding-top: 6px; }
+  body.printing-remittance .remittance-table { margin-bottom: 12px; }
   body.printing-remittance .remittance-table th,
-  body.printing-remittance .remittance-table td { font-size: 9pt !important; padding: 4px 6px !important; border: none !important; border-bottom: 1px solid #ccc !important; }
+  body.printing-remittance .remittance-table td { font-size: 8.5pt !important; padding: 3px 6px !important; border: none !important; border-bottom: 1px solid #ccc !important; }
+  body.printing-remittance .remittance-table th { font-size: 7.5pt !important; }
   body.printing-remittance .remittance-table th { background: #1e293b !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body.printing-remittance .remittance-table tfoot td { border-top: 2px solid #000 !important; border-bottom: none !important; }
 }

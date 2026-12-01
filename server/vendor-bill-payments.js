@@ -38,6 +38,10 @@ function createTables(db) {
       FOREIGN KEY (payment_id) REFERENCES vendor_bill_payments(id) ON DELETE CASCADE
     )
   `);
+  // Added when remittances could be emailed
+  const columns = db.prepare('PRAGMA table_info(vendor_bill_payments)').all().map(c => c.name);
+  if (!columns.includes('emailed_at')) db.exec('ALTER TABLE vendor_bill_payments ADD COLUMN emailed_at DATETIME');
+  if (!columns.includes('emailed_to')) db.exec('ALTER TABLE vendor_bill_payments ADD COLUMN emailed_to TEXT');
 }
 
 function roundCents(value) {
@@ -163,6 +167,11 @@ function getPayment(db, id) {
   return { ...payment, items };
 }
 
+// Remembers the latest time the remittance was emailed, and to whom
+function recordEmailed(db, id, recipients) {
+  db.prepare("UPDATE vendor_bill_payments SET emailed_at = datetime('now'), emailed_to = ? WHERE id = ?").run(recipients, id);
+}
+
 function countForVendor(db, vendorId) {
   return db.prepare('SELECT COUNT(*) AS count FROM vendor_bill_payments WHERE vendor_id = ?').get(vendorId).count;
 }
@@ -184,5 +193,6 @@ module.exports = {
   listPayments,
   getPayment,
   countForVendor,
+  recordEmailed,
   paymentDates,
 };

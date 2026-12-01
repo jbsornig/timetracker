@@ -109,3 +109,21 @@ test('paymentDates gives the stored and the new payment date for the closed-year
   assert.deepStrictEqual(bills.paymentDates(db, { params: { id: String(id) }, body: { payment_date: '2027-01-02' } }), ['2026-12-01', '2027-01-02']);
   assert.deepStrictEqual(bills.paymentDates(db, { params: {}, body: {} }), [undefined, undefined]);
 });
+
+test('recordEmailed stamps who the remittance went to and when, and survives a second createTables', () => {
+  const db = makeDb();
+  const id = bills.createPayment(db, validInput);
+  bills.createTables(db);
+  bills.recordEmailed(db, id, 'billing@acme.example, admin@utech.example');
+  const payment = bills.getPayment(db, id);
+  assert.strictEqual(payment.emailed_to, 'billing@acme.example, admin@utech.example');
+  assert.match(payment.emailed_at, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  assert.strictEqual(bills.listPayments(db)[0].emailed_to, 'billing@acme.example, admin@utech.example');
+});
+
+test('getPayment includes the vendor email for the default recipient', () => {
+  const db = makeDb();
+  db.prepare("UPDATE vendors SET email = 'billing@acme.example' WHERE id = 1").run();
+  const id = bills.createPayment(db, validInput);
+  assert.strictEqual(bills.getPayment(db, id).vendor_email, 'billing@acme.example');
+});

@@ -2,31 +2,55 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../api';
 import Modal from './Modal';
 import BillPaymentForm from './BillPaymentForm';
+import RemittanceEmailForm from './RemittanceEmailForm';
 import RemittanceAdvice, { formatCurrency, formatDate, printRemittance } from './RemittanceAdvice';
 
 // Purchase Orders → Bill Payments: business bills paid without a PO, each with a
 // remittance advice to print or save as PDF and send to the vendor.
 
-function RemittanceModal({ paymentId, onClose, onEdit }) {
+function formatSentAt(timestamp) {
+  return new Date(timestamp.replace(' ', 'T') + 'Z').toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function RemittanceModal({ paymentId, onClose, onEdit, onEmailed }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [emailing, setEmailing] = useState(false);
+  const [sentMessage, setSentMessage] = useState('');
 
-  useEffect(() => {
+  const load = useCallback(() => {
     apiFetch(`/vendor-bill-payments/${paymentId}`).then(setData).catch(e => setError(e.message));
   }, [paymentId]);
+  useEffect(() => { load(); }, [load]);
 
-  const footer = (
+  const handleSent = (message) => {
+    setEmailing(false);
+    setSentMessage(message);
+    load();
+    onEmailed();
+  };
+
+  const footer = emailing ? null : (
     <>
       <button className="btn btn-secondary" onClick={onClose}>Close</button>
       {data && <button className="btn btn-secondary" onClick={() => onEdit(data.payment)}>Edit</button>}
-      {data && <button className="btn btn-primary" onClick={printRemittance}>Print / Save PDF</button>}
+      {data && <button className="btn btn-secondary" onClick={printRemittance}>Print / Save PDF</button>}
+      {data && <button className="btn btn-primary" onClick={() => { setSentMessage(''); setEmailing(true); }}>Email to vendor</button>}
     </>
   );
 
   return (
-    <Modal title="Remittance Advice" onClose={onClose} footer={footer} wide>
+    <Modal title={emailing ? 'Email Remittance' : 'Remittance Advice'} onClose={onClose} footer={footer} wide>
       {error && <div className="alert alert-error">{error}</div>}
-      {data && <RemittanceAdvice payment={data.payment} settings={data.settings} />}
+      {sentMessage && <div className="alert alert-success">{sentMessage}</div>}
+      {data && !emailing && data.payment.emailed_at && !sentMessage && (
+        <div className="alert alert-info">Emailed to {data.payment.emailed_to} on {formatSentAt(data.payment.emailed_at)}.</div>
+      )}
+      {data && emailing && (
+        <RemittanceEmailForm payment={data.payment} defaultCc={data.settings.default_cc}
+          onSent={handleSent} onCancel={() => setEmailing(false)} />
+      )}
+      {data && !emailing && <RemittanceAdvice payment={data.payment} settings={data.settings} />}
     </Modal>
   );
 }
@@ -38,7 +62,10 @@ function PaymentRow({ payment, onView, onEdit, onDelete }) {
       <td style={{ whiteSpace: 'nowrap' }}>{formatDate(payment.payment_date)}</td>
       <td><strong>{payment.vendor_name}</strong></td>
       <td>{payment.invoice_numbers}</td>
-      <td>{method || '—'}</td>
+      <td>
+        {method || '—'}
+        {payment.emailed_at && <div className="form-hint" title={`Emailed to ${payment.emailed_to}`}>Emailed {formatDate(payment.emailed_at)}</div>}
+      </td>
       <td style={{ textAlign: 'right', fontFamily: 'DM Mono, monospace' }}>{formatCurrency(payment.amount)}</td>
       <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
         <button className="btn btn-primary btn-sm" onClick={() => onView(payment.id)}>Remittance</button>{' '}
@@ -150,7 +177,8 @@ export default function BillPayments() {
           onClose={() => setEditing(null)} onSaved={handleSaved} />
       )}
       {viewingId && (
-        <RemittanceModal paymentId={viewingId} onClose={() => setViewingId(null)} onEdit={(payment) => { setViewingId(null); setEditing(payment); }} />
+        <RemittanceModal paymentId={viewingId} onClose={() => setViewingId(null)} onEmailed={loadPayments}
+          onEdit={(payment) => { setViewingId(null); setEditing(payment); }} />
       )}
     </div>
   );
