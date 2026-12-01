@@ -25,6 +25,7 @@ const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
+const { getCompanyDetails } = require('./company-details');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -3060,7 +3061,7 @@ app.get('/api/invoices/:id', auth, adminOnly, (req, res) => {
     });
   });
 
-  res.json({ ...invoice, settings, lineItems, timesheetDetails, adjustments, po_line_quantities: poLineQuantities, is_fixed_price: isFixedPrice, is_fixed_monthly: isFixedMonthly, is_piece_rate: isPieceRate });
+  res.json({ ...invoice, settings: getCompanyDetails(settings), lineItems, timesheetDetails, adjustments, po_line_quantities: poLineQuantities, is_fixed_price: isFixedPrice, is_fixed_monthly: isFixedMonthly, is_piece_rate: isPieceRate });
   } catch (err) {
     console.error('Error viewing invoice:', err);
     res.status(500).json({ error: err.message });
@@ -3795,7 +3796,7 @@ app.post('/api/invoices/generate', auth, adminOnly, (req, res) => {
       settings[row.key] = row.value;
     }
 
-    res.json({ id: invoiceId, invoice_number, print_notes: printNotes, show_invoice_period: project.show_invoice_period, project, settings, total_hours, total_amount, lineItems, timesheetDetails, period_start, period_end, is_fixed_price: isFixedPrice, is_fixed_monthly: isFixedMonthly, is_piece_rate: isPieceRate, include_timesheets: project.include_timesheets, project_name: project.name, customer_name: project.customer_name, customer_address: project.customer_address, supplier_number: project.supplier_number, payment_terms: project.payment_terms, contact_name: project.contact_name, po_number: project.po_number, location: project.location, project_type: project.project_type });
+    res.json({ id: invoiceId, invoice_number, print_notes: printNotes, show_invoice_period: project.show_invoice_period, project, settings: getCompanyDetails(settings), total_hours, total_amount, lineItems, timesheetDetails, period_start, period_end, is_fixed_price: isFixedPrice, is_fixed_monthly: isFixedMonthly, is_piece_rate: isPieceRate, include_timesheets: project.include_timesheets, project_name: project.name, customer_name: project.customer_name, customer_address: project.customer_address, supplier_number: project.supplier_number, payment_terms: project.payment_terms, contact_name: project.contact_name, po_number: project.po_number, location: project.location, project_type: project.project_type });
   } catch (err) {
     console.error('Invoice generation error:', err);
     res.status(500).json({ error: err.message });
@@ -8277,7 +8278,7 @@ app.get('/api/purchase-orders/:id', auth, adminOnly, (req, res) => {
   po.payments = db.prepare('SELECT * FROM po_payments WHERE purchase_order_id = ? ORDER BY payment_date').all(po.id);
   const settings = {};
   db.prepare("SELECT key, value FROM settings").all().forEach(r => { settings[r.key] = r.value; });
-  res.json({ po, settings });
+  res.json({ po, settings: getCompanyDetails(settings) });
 });
 
 app.post('/api/purchase-orders/:id/email', auth, adminOnly, async (req, res) => {
