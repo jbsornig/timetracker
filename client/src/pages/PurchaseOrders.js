@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
+import { getLocalToday } from '../local-date';
 
 function formatCurrency(amount) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount || 0);
@@ -292,7 +293,7 @@ function POFormModal({ editPO, vendors, projects, onClose, onSaved }) {
     po_number: '',
     vendor_quote_number: '',
     status: 'draft',
-    issue_date: new Date().toISOString().split('T')[0],
+    issue_date: getLocalToday(),
     due_date: '',
     ship_to: '',
     notes: '',
@@ -521,7 +522,7 @@ function InvoiceNotesField({ value, onChange, inputStyle }) {
 }
 
 function PaymentModal({ po, onClose, onSaved }) {
-  const [form, setForm] = useState({ amount: '', payment_date: new Date().toISOString().split('T')[0], payment_method: '', reference_number: '', notes: '', invoice_notes: po.invoice_notes || '' });
+  const [form, setForm] = useState({ amount: '', payment_date: getLocalToday(), payment_method: '', reference_number: '', notes: '', invoice_notes: po.invoice_notes || '' });
 
   const handleSave = async () => {
     if (!form.amount || parseFloat(form.amount) <= 0) return alert('Enter a valid amount');

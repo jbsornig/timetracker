@@ -5,6 +5,7 @@ import { PrintNotesField, InvoiceNotesEditor } from '../components/InvoiceNotes'
 import PoLineBillingFields, { toPoLineQuantities } from '../components/PoLineBillingFields';
 import RecipientBlock from '../components/RecipientBlock';
 import ClassicInvoice from '../components/ClassicInvoice';
+import { getLocalToday } from '../local-date';
 
 // Piece-rate rows (including PO lines) bill a unit count at a unit price
 const isUnitItem = (item) => !!item.is_piece_rate && item.units !== undefined && !item.is_consolidated;
@@ -83,7 +84,7 @@ function getDueDate(invoiceDate, paymentTerms = 'Net 30') {
   return d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric' });
 }
 
-const emptyPayment = { amount: '', payment_date: new Date().toISOString().split('T')[0], payment_method: '', reference_number: '', notes: '' };
+const emptyPayment = { amount: '', payment_date: getLocalToday(), payment_method: '', reference_number: '', notes: '' };
 const PAYMENT_METHODS = ['Check', 'ACH/Wire', 'Credit Card', 'Cash', 'Other'];
 
 function SubmissionStatusTab({ submissionMonth, setSubmissionMonth, submissionStatus, loadingStatus }) {
@@ -489,7 +490,7 @@ export default function Invoices() {
   const [batchPayCustomer, setBatchPayCustomer] = useState('');
   const [batchPaySelected, setBatchPaySelected] = useState({});
   const [batchPayForm, setBatchPayForm] = useState({
-    payment_date: new Date().toISOString().split('T')[0],
+    payment_date: getLocalToday(),
     payment_method: '',
     reference_number: '',
     notes: '',
@@ -950,7 +951,7 @@ export default function Invoices() {
 
     setAdviceProcessing(true);
     try {
-      const paymentDate = matched[0]?.payment_date || new Date().toISOString().split('T')[0];
+      const paymentDate = matched[0]?.payment_date || getLocalToday();
       const paymentAmounts = {};
       matched.forEach(m => { paymentAmounts[m.invoice_id] = m.advice_amount; });
       const result = await apiFetch('/invoices/batch-payment', {
@@ -2845,7 +2846,7 @@ function InvoiceContent({ inv, settings }) {
     return `${formatDate(start.toISOString().split('T')[0])} to ${formatDate(end.toISOString().split('T')[0])}`;
   };
 
-  const invoiceDate = inv.created_at ? formatDate(inv.created_at) : formatDate(new Date().toISOString().split('T')[0]);
+  const invoiceDate = inv.created_at ? formatDate(inv.created_at) : formatDate(getLocalToday());
   const dueDate = getDueDate(inv.created_at || new Date(), paymentTerms);
   const rows = buildInvoiceRows(inv, { cs, poNumber, projectDescription, periodRange, withPeriod, weekRange });
 

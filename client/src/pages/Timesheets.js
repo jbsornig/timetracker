@@ -3,12 +3,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import PoLineUnitsPanel, { useMyPoLines, findSelectedLine } from '../components/PoLineUnitsPanel';
+import { getLocalToday, toLocalDateStr } from '../local-date';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function toLocalDateStr(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 function getNextSunday() {
   const d = new Date();
@@ -608,7 +605,7 @@ export default function Timesheets() {
   useEffect(() => {
     if (!loading && localStorage.getItem('openNewTimesheet') === 'true') {
       localStorage.removeItem('openNewTimesheet');
-      const today = new Date().toISOString().split('T')[0];
+      const today = getLocalToday();
       setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '' });
       setError('');
       setModal('new');
@@ -616,7 +613,7 @@ export default function Timesheets() {
   }, [loading]);
 
   const openNew = () => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalToday();
     setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '' });
     setError('');
     setModal('new');

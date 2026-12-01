@@ -22,6 +22,7 @@ const passwordSetup = require('./password-setup');
 const { refreshInvoiceStatus } = require('./invoice-status');
 const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
+const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -5183,7 +5184,20 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   const fixedPriceData = getPayrollData(fixedPriceQuery, period_start, period_end);
   const pieceRateData = getPayrollData(pieceRateQuery, period_start, period_end);
 
-  const timesheetData = [...hourlyData, ...fixedMonthlyData, ...fixedPriceData, ...pieceRateData];
+  // Approved, unpaid hourly hours from before this period that no payroll has covered yet
+  // (e.g. a new hire paid bi-weekly by advances). Timesheet hours only: holiday pay is
+  // still based on the holidays inside the chosen period, so it is never carried.
+  const carryForward = getCarryForwardRanges(db, period_start);
+  const carryForwardData = carryForward.flatMap(range =>
+    hourlyQuery(range.start, range.end, [range.user_id], false).map(row => ({
+      ...row,
+      is_carry_forward: true,
+      carry_start: range.start,
+      carry_end: range.end,
+    }))
+  );
+
+  const timesheetData = [...hourlyData, ...fixedMonthlyData, ...fixedPriceData, ...pieceRateData, ...carryForwardData];
 
   // Get holidays in the date range
   const holidays = db.prepare(`
@@ -5314,7 +5328,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     ORDER BY pa.created_at
   `).all();
 
-  res.json({ data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits });
+  res.json({ data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward });
 });
 
 // ACH Export - Generate Chase CSV file for payroll (supports GET for backward compat and POST with overrides)
@@ -5530,6 +5544,17 @@ function achExportHandler(req, res) {
   if (overrides && typeof overrides === 'object') {
     // Filter to only selected engineers and apply custom amounts
     const overrideNames = Object.keys(overrides);
+    // Someone owed only hours carried forward from before this period has no row yet
+    const missingNames = overrideNames.filter(name => !payrollData.some(p => p.engineer_name === name));
+    for (const name of missingNames) {
+      const engineer = db.prepare(`
+        SELECT id AS user_id, name AS engineer_name, engineer_id,
+               bank_routing, bank_account, bank_account_type,
+               bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2
+        FROM users WHERE name = ?
+      `).get(name);
+      if (engineer) payrollData.push({ ...engineer, total_pay: 0 });
+    }
     for (const payment of payrollData) {
       if (overrideNames.includes(payment.engineer_name)) {
         payment.total_pay = parseFloat(overrides[payment.engineer_name]) || 0;
@@ -7643,6 +7668,21 @@ app.post('/api/timesheets/mark-paid', auth, adminOnly, lockClosedYear.markPaid, 
   const db = getDb();
   const stamp = paid_date || new Date().toISOString().split('T')[0];
 
+  // Hours carried forward from before the pay period are hourly only, so stamp nothing else
+  if (req.body.hourly_only) {
+    const carried = db.prepare(`
+      UPDATE timesheets SET paid_date = ?
+      WHERE id IN (
+        SELECT DISTINCT ts.id FROM timesheets ts
+        JOIN timesheet_entries te ON te.timesheet_id = ts.id
+        JOIN projects p ON p.id = ts.project_id
+        WHERE ts.user_id = ? AND ts.status = 'approved' AND ts.paid_date IS NULL AND p.project_type = 'hourly'
+        AND te.entry_date BETWEEN ? AND ? AND te.hours > 0
+      )
+    `).run(stamp, user_id, period_start, period_end);
+    return res.json({ success: true, stamped: carried.changes });
+  }
+
   // Stamp hourly/fixed_monthly timesheets (by entry_date overlap, only entries with actual hours)
   const r1 = db.prepare(`
     UPDATE timesheets SET paid_date = ?
@@ -7716,7 +7756,27 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
     )
   `).run(user_id, period_start, period_end, period_start, period_end);
 
-  res.json({ success: true, cleared: r1.changes + r2.changes + r3.changes });
+  // Undoing a payment that also paid carried-forward hours: with the payment already deleted,
+  // the gap since the previous payroll is back, and anything stamped in it was stamped by
+  // that payment. Unstamp it so the hours show as owed again.
+  let carriedCleared = 0;
+  if (req.body.include_carry_forward) {
+    const gap = getCarryRangeForUser(db, user_id, req.body.report_period_start || period_start);
+    if (gap) {
+      carriedCleared = db.prepare(`
+        UPDATE timesheets SET paid_date = NULL
+        WHERE id IN (
+          SELECT DISTINCT ts.id FROM timesheets ts
+          JOIN timesheet_entries te ON te.timesheet_id = ts.id
+          JOIN projects p ON p.id = ts.project_id
+          WHERE ts.user_id = ? AND ts.paid_date IS NOT NULL AND p.project_type = 'hourly'
+          AND te.entry_date BETWEEN ? AND ? AND te.hours > 0
+        )
+      `).run(user_id, gap.start, gap.end).changes;
+    }
+  }
+
+  res.json({ success: true, cleared: r1.changes + r2.changes + r3.changes + carriedCleared });
 });
 
 // Reassign timesheets from one project to another

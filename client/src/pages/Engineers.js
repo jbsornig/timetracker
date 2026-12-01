@@ -3,6 +3,7 @@ import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import WelcomeEmailButton, { sendWelcomeEmail } from '../components/WelcomeEmailButton';
 import DataExportControls from '../components/DataExportControls';
+import { getLocalToday } from '../local-date';
 
 function formatPhone(value) {
   const digits = value.replace(/\D/g, '').slice(0, 10);
@@ -294,7 +295,7 @@ Use the Welcome Email button to try again.`);
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `UTech_Users_Export_${new Date().toISOString().split('T')[0]}.csv`;
+                a.download = `UTech_Users_Export_${getLocalToday()}.csv`;
                 a.click();
                 URL.revokeObjectURL(url);
               });

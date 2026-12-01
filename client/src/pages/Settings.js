@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import YearEndClose from '../components/YearEndClose';
+import { getLocalToday } from '../local-date';
 
 const API_BASE = process.env.REACT_APP_API_URL || '';
 
@@ -1220,7 +1221,7 @@ export default function Settings() {
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
-                a.download = `timetracker-backup-${new Date().toISOString().split('T')[0]}.json`;
+                a.download = `timetracker-backup-${getLocalToday()}.json`;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);

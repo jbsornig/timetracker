@@ -3,6 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 import DataExportControls from '../components/DataExportControls';
 import MyStatement from '../components/MyStatement';
+import { getLocalToday } from '../local-date';
 
 const PAYMENTS_NOTE = 'Payments are listed by the pay period they cover, not the date they were paid.';
 
@@ -29,8 +30,8 @@ export default function Earnings() {
   const [loading, setLoading] = useState(true);
   const [reportMode, setReportMode] = useState(false);
   const [dateRange, setDateRange] = useState({
-    start_date: new Date(new Date().getFullYear(), 0, 1).toISOString().split('T')[0],
-    end_date: new Date().toISOString().split('T')[0]
+    start_date: `${new Date().getFullYear()}-01-01`,
+    end_date: getLocalToday()
   });
   const [reportData, setReportData] = useState(null);
 

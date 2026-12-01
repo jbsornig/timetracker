@@ -4,6 +4,13 @@ import Modal from '../components/Modal';
 import CustomerRevenueReport from '../components/CustomerRevenueReport';
 import EngineerStatementReport from '../components/EngineerStatementReport';
 import PastDueStatements from '../components/PastDueStatements';
+import { getLocalToday } from '../local-date';
+
+// "Nov 1 – Nov 30" for hours carried forward from before the pay period
+function formatCarryRange(start, end) {
+  const format = (dateStr) => new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return `${format(start)} – ${format(end)}`;
+}
 
 function formatCurrency(amount) {
   return new Intl.NumberFormat('en-US', {
@@ -104,7 +111,7 @@ export default function Reports() {
   const [writeoffReason, setWriteoffReason] = useState('');
   const [engPayments, setEngPayments] = useState([]);
   const [engPayFilter, setEngPayFilter] = useState({ user_id: '', period_start: `${new Date().getFullYear()}-01-01`, period_end: '', payment_type: '' });
-  const [engPayForm, setEngPayForm] = useState({ user_id: '', amount: '', payment_date: new Date().toISOString().split('T')[0], payment_type: 'advance', period_start: '', period_end: '', reference_number: '', payment_method: '', notes: '' });
+  const [engPayForm, setEngPayForm] = useState({ user_id: '', amount: '', payment_date: getLocalToday(), payment_type: 'advance', period_start: '', period_end: '', reference_number: '', payment_method: '', notes: '' });
   const [engPaySaving, setEngPaySaving] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [engineers, setEngineers] = useState([]);
@@ -112,9 +119,9 @@ export default function Reports() {
   const [summary1099, setSummary1099] = useState([]);
   const [verificationData, setVerificationData] = useState(null);
   const [verificationEngineer, setVerificationEngineer] = useState('');
-  const [verificationRange, setVerificationRange] = useState({ period_start: `${new Date().getFullYear()}-01-01`, period_end: new Date().toISOString().split('T')[0] });
+  const [verificationRange, setVerificationRange] = useState({ period_start: `${new Date().getFullYear()}-01-01`, period_end: getLocalToday() });
   const [reconciliationData, setReconciliationData] = useState(null);
-  const [reconciliationForm, setReconciliationForm] = useState({ user_id: '', period_start: `${new Date().getFullYear()}-01-01`, period_end: new Date().toISOString().split('T')[0] });
+  const [reconciliationForm, setReconciliationForm] = useState({ user_id: '', period_start: `${new Date().getFullYear()}-01-01`, period_end: getLocalToday() });
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [showVerification, setShowVerification] = useState(false);
   const [overdueData, setOverdueData] = useState([]);
@@ -129,7 +136,7 @@ export default function Reports() {
   // Profitability state
   const [profitData, setProfitData] = useState([]);
   const [profitActualPaid, setProfitActualPaid] = useState({});
-  const [profitRange, setProfitRange] = useState({ period_start: `${new Date().getFullYear()}-01-01`, period_end: new Date().toISOString().split('T')[0] });
+  const [profitRange, setProfitRange] = useState({ period_start: `${new Date().getFullYear()}-01-01`, period_end: getLocalToday() });
   const [profitCustomerFilter, setProfitCustomerFilter] = useState('');
   const [profitProjectFilter, setProfitProjectFilter] = useState('');
   const [profitEngineerFilter, setProfitEngineerFilter] = useState('');
@@ -622,13 +629,15 @@ export default function Reports() {
           body: {
             user_id: row.user_id,
             amount: row.total_pay,
-            payment_date: new Date().toISOString().split('T')[0],
+            payment_date: getLocalToday(),
             payment_type: 'payroll',
             period_start: dateRange.period_start,
             period_end: dateRange.period_end,
             payment_method: 'ACH',
             reference_number: null,
-            notes: `Payroll for ${dateRange.period_start} to ${dateRange.period_end}`
+            notes: row.carry_start
+              ? `Payroll for ${dateRange.period_start} to ${dateRange.period_end}, plus hours owed from ${row.carry_start} to ${row.carry_end}`
+              : `Payroll for ${dateRange.period_start} to ${dateRange.period_end}`
           }
         });
         // Mark timesheets as paid for this engineer/period
@@ -643,6 +652,13 @@ export default function Reports() {
             period_end: markEnd
           }
         });
+        // Hours carried forward from before this period were paid too
+        if (row.carry_start) {
+          await apiFetch('/timesheets/mark-paid', {
+            method: 'POST',
+            body: { user_id: row.user_id, period_start: row.carry_start, period_end: row.carry_end, hourly_only: true }
+          });
+        }
         // Clear any uncleared advances for this engineer
         const engineerAdvances = unclearedAdvances.filter(a => a.user_id === row.user_id);
         for (const adv of engineerAdvances) {
@@ -678,7 +694,9 @@ export default function Reports() {
         body: {
           user_id: row.user_id,
           period_start: unmarkStart,
-          period_end: unmarkEnd
+          period_end: unmarkEnd,
+          include_carry_forward: true,
+          report_period_start: dateRange.period_start
         }
       });
       loadPayrollData();
@@ -716,6 +734,12 @@ export default function Reports() {
     const key = row.engineer_name;
     if (!acc[key]) {
       acc[key] = { engineer_name: row.engineer_name, engineer_id: row.engineer_id, user_id: row.user_id, total_hours: 0, gross_pay: 0, total_pay: 0, holiday_hours: 0, holiday_pay: 0, advance_deduction: 0, pay_delay_months: row.pay_delay_months || 0, pay_period_label: row.pay_period_label || null, pay_period_start: row.pay_period_start || null, pay_period_end: row.pay_period_end || null };
+    }
+    if (row.is_carry_forward) {
+      acc[key].carry_hours = (acc[key].carry_hours || 0) + (row.total_hours || 0);
+      acc[key].carry_pay = (acc[key].carry_pay || 0) + (row.total_pay || 0);
+      acc[key].carry_start = row.carry_start;
+      acc[key].carry_end = row.carry_end;
     }
     if (row.is_holiday_pay) {
       acc[key].holiday_hours += row.total_hours || 0;
@@ -1265,6 +1289,11 @@ export default function Reports() {
                                 {row.pay_period_label}
                               </div>
                             )}
+                            {row.carry_hours > 0 && !isPaid && (
+                              <div style={{ fontSize: 10, color: '#b45309', marginTop: 2 }}>
+                                Includes {row.carry_hours.toFixed(2)} hrs ({formatCurrency(row.carry_pay)}) owed from {formatCarryRange(row.carry_start, row.carry_end)}
+                              </div>
+                            )}
                           </td>
                           <td style={{ fontFamily: 'DM Mono, monospace', fontSize: 13 }}>{row.engineer_id || '-'}</td>
                           <td style={{ fontFamily: 'DM Mono, monospace' }}>{(row.total_hours || 0).toFixed(2)}</td>
@@ -1352,7 +1381,10 @@ export default function Reports() {
                               const isFixed = d.pay_type !== 'hourly';
                               return (
                                 <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
-                                  <td style={{ padding: '8px 6px', fontSize: 13 }}>{d.project_name}</td>
+                                  <td style={{ padding: '8px 6px', fontSize: 13 }}>
+                                    {d.project_name}
+                                    {d.is_carry_forward && <div style={{ fontSize: 11, color: '#b45309' }}>Owed from {formatCarryRange(d.carry_start, d.carry_end)}</div>}
+                                  </td>
                                   <td style={{ padding: '8px 6px', fontSize: 11, color: 'var(--text-secondary)' }}>
                                     {d.is_holiday_pay ? 'Holiday' : d.pay_type === 'piece_rate' ? 'Piece Rate' : d.pay_type === 'fixed_monthly' ? 'Fixed Mo.' : d.pay_type === 'fixed_price' ? 'Fixed' : 'Hourly'}
                                   </td>
@@ -1516,6 +1548,7 @@ export default function Reports() {
                                 {isFixed && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Fixed Price)</span>}
                                 {isPieceRate && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Piece Rate)</span>}
                                 {isFixedMonthly && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Monthly)</span>}
+                                {row.is_carry_forward && <span style={{ marginLeft: 6, fontSize: 11, color: '#b45309', fontWeight: 500 }}>(owed from {formatCarryRange(row.carry_start, row.carry_end)})</span>}
                               </>
                             )}
                           </td>
@@ -2034,7 +2067,7 @@ export default function Reports() {
               type="date"
               value={achDeliveryDate}
               onChange={(e) => setAchDeliveryDate(e.target.value)}
-              min={new Date().toISOString().split('T')[0]}
+              min={getLocalToday()}
             />
           </div>
 
