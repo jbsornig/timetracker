@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import YearEndClose from '../components/YearEndClose';
+import SecretSettingInput from '../components/SecretSettingInput';
 import { getLocalToday } from '../local-date';
+import { splitSavedSecrets } from '../secret-settings';
 
 const API_BASE = process.env.REACT_APP_API_URL || '';
 
@@ -59,8 +61,8 @@ export default function Settings() {
     signature_image: '',
     default_po_tax_rate: '6',
   });
-  const [smtpPasswordChanged, setSmtpPasswordChanged] = useState(false);
-  const [hasExistingPassword, setHasExistingPassword] = useState(false);
+  // What the server says is saved for each secret; the secrets themselves never load
+  const [savedSecrets, setSavedSecrets] = useState({ smtp_password: false, telegram_bot_token: false, chase_ach_account: '' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -155,10 +157,9 @@ export default function Settings() {
   const loadSettings = async () => {
     try {
       const data = await apiFetch('/settings');
-      const { smtp_password_set: passwordSaved, ...loaded } = data;
-      setSettings((prev) => ({ ...prev, ...loaded, smtp_password: '' }));
-      setHasExistingPassword(Boolean(passwordSaved));
-      setSmtpPasswordChanged(false);
+      const { values, saved } = splitSavedSecrets(data);
+      setSettings((prev) => ({ ...prev, ...values }));
+      setSavedSecrets(saved);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -303,18 +304,10 @@ export default function Settings() {
     setError('');
     setSuccess('');
     try {
-      // Only include smtp_password if it was changed
-      const dataToSave = { ...settings };
-      if (!smtpPasswordChanged) {
-        delete dataToSave.smtp_password;
-      }
-      await apiFetch('/settings', { method: 'PUT', body: dataToSave });
+      // Blank secret fields are ignored by the server, so the saved ones are kept
+      await apiFetch('/settings', { method: 'PUT', body: settings });
       setSuccess('Settings saved successfully!');
-      if (smtpPasswordChanged && settings.smtp_password) {
-        setHasExistingPassword(true);
-        setSmtpPasswordChanged(false);
-        setSettings(prev => ({ ...prev, smtp_password: '' }));
-      }
+      await loadSettings();
       setTimeout(() => setSuccess(''), 3000);
     } catch (e) {
       setError(e.message);
@@ -708,10 +701,10 @@ export default function Settings() {
               <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 12 }}>Telegram Settings</div>
               <div className="form-group">
                 <label className="form-label">Bot Token</label>
-                <input
-                  className="form-input"
+                <SecretSettingInput
                   value={settings.telegram_bot_token}
                   onChange={(e) => handleChange('telegram_bot_token', e.target.value)}
+                  savedLabel={savedSecrets.telegram_bot_token ? '••••••••••••' : ''}
                   placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
                 />
                 <div className="form-hint">Token from @BotFather. Save settings after entering this.</div>
@@ -764,22 +757,12 @@ export default function Settings() {
 
           <div className="form-group">
             <label className="form-label">SMTP App Password</label>
-            <input
-              className="form-input"
-              type="password"
+            <SecretSettingInput
               value={settings.smtp_password}
-              onChange={(e) => {
-                handleChange('smtp_password', e.target.value);
-                setSmtpPasswordChanged(true);
-              }}
-              placeholder={hasExistingPassword ? '••••••••••••••••  (saved - leave blank to keep)' : 'Enter App Password'}
+              onChange={(e) => handleChange('smtp_password', e.target.value)}
+              savedLabel={savedSecrets.smtp_password ? '••••••••••••••••' : ''}
+              placeholder="Enter App Password"
             />
-            {hasExistingPassword && !smtpPasswordChanged && (
-              <div style={{ color: '#10b981', fontSize: 12, marginTop: 4 }}>✓ Password saved</div>
-            )}
-            {smtpPasswordChanged && settings.smtp_password && (
-              <div style={{ color: '#f59e0b', fontSize: 12, marginTop: 4 }}>New password will be saved</div>
-            )}
             <div className="form-hint">
               Generate an App Password at{' '}
               <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">
@@ -836,12 +819,13 @@ export default function Settings() {
 
           <div className="form-group">
             <label className="form-label">Chase Account Number</label>
-            <input
-              className="form-input"
+            <SecretSettingInput
+              type="text"
               value={settings.chase_ach_account}
               onChange={(e) => handleChange('chase_ach_account', e.target.value.replace(/\D/g, ''))}
+              savedLabel={savedSecrets.chase_ach_account ? `Ending in ${savedSecrets.chase_ach_account}` : ''}
               placeholder="Enter your Chase checking account number"
-              style={{ maxWidth: 300 }}
+              style={{ maxWidth: 360 }}
             />
             <div className="form-hint">
               This is the funding account for ACH payments. Enter your full Chase account number (up to 17 digits).

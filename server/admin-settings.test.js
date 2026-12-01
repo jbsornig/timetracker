@@ -4,23 +4,44 @@ const { toAdminSettings, toSavableSettings } = require('./admin-settings');
 
 test('never sends the mail password, only whether one is saved', () => {
   const shown = toAdminSettings({ company_name: 'UTech', smtp_email: 'm@x.com', smtp_password: 'secret' });
-  assert.deepStrictEqual(shown, { company_name: 'UTech', smtp_email: 'm@x.com', smtp_password_set: true });
+  assert.strictEqual(shown.smtp_password, undefined);
+  assert.strictEqual(shown.smtp_password_set, true);
+  assert.strictEqual(shown.smtp_email, 'm@x.com');
 });
 
-test('reports no saved password when it is missing or blank', () => {
-  assert.strictEqual(toAdminSettings({ company_name: 'UTech' }).smtp_password_set, false);
-  assert.strictEqual(toAdminSettings({ smtp_password: '' }).smtp_password_set, false);
+test('never sends the Telegram bot token, only whether one is saved', () => {
+  const shown = toAdminSettings({ telegram_bot_token: '123:ABC', telegram_chat_id: '42' });
+  assert.strictEqual(shown.telegram_bot_token, undefined);
+  assert.strictEqual(shown.telegram_bot_token_set, true);
+  assert.strictEqual(shown.telegram_chat_id, '42');
 });
 
-test('a blank password on save keeps the saved one', () => {
-  assert.deepStrictEqual(toSavableSettings({ company_name: 'UTech', smtp_password: '' }), { company_name: 'UTech' });
-  assert.deepStrictEqual(toSavableSettings({ company_name: 'UTech', smtp_password: '   ' }), { company_name: 'UTech' });
-  assert.deepStrictEqual(toSavableSettings({ company_name: 'UTech', smtp_password: null }), { company_name: 'UTech' });
+test('sends only the last 4 digits of the bank account', () => {
+  const shown = toAdminSettings({ chase_ach_account: '123456789397' });
+  assert.strictEqual(shown.chase_ach_account, undefined);
+  assert.strictEqual(shown.chase_ach_account_last4, '9397');
 });
 
-test('a new password is saved and the saved-flag is never stored', () => {
-  const saved = toSavableSettings({ company_name: 'UTech', smtp_password: 'new-pass', smtp_password_set: true });
-  assert.deepStrictEqual(saved, { company_name: 'UTech', smtp_password: 'new-pass' });
+test('reports nothing saved when secrets are missing or blank', () => {
+  const shown = toAdminSettings({ company_name: 'UTech', smtp_password: '', chase_ach_account: '' });
+  assert.deepStrictEqual(shown, {
+    company_name: 'UTech', smtp_password_set: false, telegram_bot_token_set: false, chase_ach_account_last4: '',
+  });
+});
+
+test('a blank secret on save keeps the saved one', () => {
+  const body = { company_name: 'UTech', smtp_password: '', telegram_bot_token: '   ', chase_ach_account: null };
+  assert.deepStrictEqual(toSavableSettings(body), { company_name: 'UTech' });
+});
+
+test('new secrets are saved and the display-only fields are never stored', () => {
+  const saved = toSavableSettings({
+    company_name: 'UTech', smtp_password: 'new-pass', telegram_bot_token: '9:XYZ', chase_ach_account: '5551234',
+    smtp_password_set: true, telegram_bot_token_set: true, chase_ach_account_last4: '9397',
+  });
+  assert.deepStrictEqual(saved, {
+    company_name: 'UTech', smtp_password: 'new-pass', telegram_bot_token: '9:XYZ', chase_ach_account: '5551234',
+  });
 });
 
 test('an empty request saves nothing', () => {
