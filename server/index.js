@@ -27,6 +27,7 @@ const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
 const { toAdminSettings, toSavableSettings } = require('./admin-settings');
+const invoiceCopyEmail = require('./invoice-copy-email');
 const pastDueStatement = require('./past-due-statement');
 const yearClose = require('./year-close');
 const { buildYearEndWorkbook, buildWorkbookFilename } = require('./year-end-workbook');
@@ -4442,6 +4443,53 @@ app.post('/api/invoices/:id/email', auth, adminOnly, async (req, res) => {
     res.json({ success: true, message: `Invoice emailed to ${recipientEmail}` + (ccList.length > 0 ? ` (CC: ${ccList.join(', ')})` : '') + warning });
   } catch (err) {
     console.error('Failed to send invoice email:', err);
+    res.status(500).json({ error: 'Failed to send email: ' + err.message });
+  }
+});
+
+// Email a courtesy copy of an invoice to whoever the admin names. Leaves the
+// invoice's official "Emailed" status alone and never copies the customer.
+app.post('/api/invoices/:id/email-copy', auth, adminOnly, async (req, res) => {
+  const db = getDb();
+  const invoice = invoicePdf.getInvoiceForEmail(db, req.params.id);
+  if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+  const settings = loadSettings(db);
+  if (!settings.smtp_email || !settings.smtp_password) {
+    return res.status(400).json({ error: 'Email not configured. Set up SMTP in Settings.' });
+  }
+
+  let recipients;
+  try {
+    recipients = remittanceEmail.validateRecipients(req.body || {});
+  } catch (error) {
+    if (error instanceof remittanceEmail.RemittanceEmailError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+  const { toList, ccList, note } = recipients;
+
+  try {
+    const { html: pdfHtml, dueDateStr, formatCurrency, filename } = invoicePdf.buildInvoicePdf(db, invoice, settings);
+    const browser = await invoicePdf.launchPdfBrowser();
+    let pdf;
+    try {
+      pdf = await invoicePdf.renderPdf(browser, pdfHtml);
+    } finally {
+      await browser.close();
+    }
+    const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: settings.smtp_email, pass: settings.smtp_password } });
+    await transporter.sendMail({
+      from: settings.smtp_email,
+      to: toList.join(', '),
+      cc: ccList.length > 0 ? ccList.join(', ') : undefined,
+      subject: invoiceCopyEmail.buildCopySubject({ invoice, settings }),
+      html: invoiceCopyEmail.buildCopyEmailHtml({ invoice, settings, note, dueDateStr, formatCurrency }),
+      attachments: [{ filename, content: pdf, contentType: 'application/pdf' }],
+    });
+    invoiceCopyEmail.recordCopySent(db, invoice.id, toList.join(', '));
+    const copied = ccList.length ? ` (CC: ${ccList.join(', ')})` : '';
+    res.json({ success: true, message: `Copy of Invoice #${invoice.invoice_number} emailed to ${toList.join(', ')}${copied}` });
+  } catch (err) {
+    console.error('Failed to email invoice copy:', err);
     res.status(500).json({ error: 'Failed to send email: ' + err.message });
   }
 });

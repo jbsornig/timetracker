@@ -4,6 +4,7 @@ import Modal from '../components/Modal';
 import { PrintNotesField, InvoiceNotesEditor } from '../components/InvoiceNotes';
 import PoLineBillingFields, { toPoLineQuantities } from '../components/PoLineBillingFields';
 import RecipientBlock from '../components/RecipientBlock';
+import InvoiceCopyEmailModal from '../components/InvoiceCopyEmailModal';
 import ClassicInvoice from '../components/ClassicInvoice';
 import { getLocalToday } from '../local-date';
 
@@ -459,6 +460,7 @@ export default function Invoices() {
   const [sortField, setSortField] = useState('created_at');
   const [sortDir, setSortDir] = useState('desc');
   const [emailingId, setEmailingId] = useState(null);
+  const [copyEmailInvoice, setCopyEmailInvoice] = useState(null);
   const [activeTab, setActiveTab] = useState('invoices');
   const [submissionStatus, setSubmissionStatus] = useState(null);
   const [submissionMonth, setSubmissionMonth] = useState(() => {
@@ -2025,6 +2027,9 @@ export default function Invoices() {
                           {inv.emailed_at && (
                             <span title={`Emailed ${new Date(inv.emailed_at).toLocaleDateString()}`} style={{ color: '#16a34a', fontSize: 13 }}>✉</span>
                           )}
+                          {inv.copy_emailed_at && (
+                            <span title={`Copy sent to ${inv.copy_emailed_to} on ${new Date(inv.copy_emailed_at.replace(' ', 'T') + 'Z').toLocaleDateString()}`} style={{ color: '#64748b', fontSize: 13 }}>✉︎</span>
+                          )}
                           {inv.received_at && (
                             <span title={`Received ${new Date(inv.received_at).toLocaleDateString()}`} style={{ color: '#8b5cf6', fontSize: 13 }}>✓</span>
                           )}
@@ -2047,6 +2052,7 @@ export default function Invoices() {
                       <td>
                         <button className="btn btn-secondary btn-sm" onClick={() => viewInvoice(inv)} style={{ marginRight: 4 }}>View</button>
                         <button className="btn btn-secondary btn-sm" onClick={() => handleEmail(inv)} disabled={emailingId === inv.id} style={{ marginRight: 4 }}>{emailingId === inv.id ? 'Sending...' : 'Email'}</button>
+                        <button className="btn btn-secondary btn-sm" onClick={() => setCopyEmailInvoice(inv)} style={{ marginRight: 4 }} title="Email a copy to someone who isn't on the project">Email to…</button>
                         {!!inv.edi_invoicing && inv.po_number && (
                           <button className="btn btn-sm" onClick={() => handleDownloadEdi810(inv)} style={{ marginRight: 4, background: '#065f46', color: 'white' }}>EDI 810</button>
                         )}
@@ -2077,6 +2083,11 @@ export default function Invoices() {
         )}
       </div>
       </>}
+
+      {copyEmailInvoice && (
+        <InvoiceCopyEmailModal invoice={copyEmailInvoice} onClose={() => setCopyEmailInvoice(null)}
+          onSent={async (message) => { setCopyEmailInvoice(null); alert(message); await loadData(); }} />
+      )}
 
       {modal === 'generate' && (
         <Modal
