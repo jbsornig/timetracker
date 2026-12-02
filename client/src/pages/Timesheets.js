@@ -987,6 +987,7 @@ export default function Timesheets() {
       await apiFetch(`/timesheets/${id}`, { method: 'DELETE' });
       await loadTimesheets();
       if (selectedTimesheet && selectedTimesheet.id === id) {
+        setViewMode('list');
         setSelectedTimesheet(null);
       }
     } catch (e) {
@@ -1201,6 +1202,11 @@ export default function Timesheets() {
               </button>
             )}
             {ts.status === 'draft' && (
+              <button className="btn btn-danger" onClick={() => handleDelete(ts.id)} disabled={saving}>
+                Delete
+              </button>
+            )}
+            {ts.status === 'draft' && (
               <button className="btn btn-success" onClick={handleSubmit} disabled={saving}>
                 Submit for Approval
               </button>
@@ -1222,6 +1228,11 @@ export default function Timesheets() {
             {canEdit && (
               <button className="btn btn-primary" onClick={handleSaveEntries} disabled={saving} style={{ flex: '1 1 45%' }}>
                 {saving ? 'Saving...' : 'Save'}
+              </button>
+            )}
+            {ts.status === 'draft' && (
+              <button className="btn btn-danger" onClick={() => handleDelete(ts.id)} disabled={saving} style={{ flex: '1 1 45%' }}>
+                Delete
               </button>
             )}
             {ts.status === 'draft' && (
