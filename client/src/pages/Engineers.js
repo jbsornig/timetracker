@@ -4,6 +4,7 @@ import Modal from '../components/Modal';
 import WelcomeEmailButton, { sendWelcomeEmail } from '../components/WelcomeEmailButton';
 import DataExportControls from '../components/DataExportControls';
 import { getLocalToday } from '../local-date';
+import { getNextEngineerId, findEngineerIdOwner } from '../engineer-id';
 
 function formatPhone(value) {
   const digits = value.replace(/\D/g, '').slice(0, 10);
@@ -141,8 +142,15 @@ export default function Engineers() {
     }
   };
 
+  // New engineers get the next free ENG-nnn filled in; it can still be changed before saving.
+  const withSuggestedEngineerId = (nextForm) => (
+    modal !== 'edit' && nextForm.role === 'engineer' && !nextForm.engineer_id
+      ? { ...nextForm, engineer_id: getNextEngineerId([...engineers, ...admins]) }
+      : nextForm
+  );
+
   const openAdd = (role = 'engineer') => {
-    setForm({ ...emptyUser, role });
+    setForm(withSuggestedEngineerId({ ...emptyUser, role }));
     setError('');
     setModal('add');
   };
@@ -200,6 +208,21 @@ export default function Engineers() {
     setModal('projects');
   };
 
+  // Warns when the Engineer ID is already someone else's. Only asks when the ID is new
+  // or changed, so saving an existing person with an old duplicate doesn't nag every time.
+  const confirmEngineerIdNotDuplicate = () => {
+    if (form.role !== 'engineer' || !form.engineer_id) return true;
+    const editingId = modal === 'edit' ? form.id : null;
+    const savedId = editingId ? [...engineers, ...admins].find((u) => u.id === editingId)?.engineer_id : null;
+    if (savedId && savedId.trim().toUpperCase() === form.engineer_id.trim().toUpperCase()) return true;
+    const owner = findEngineerIdOwner([...engineers, ...admins], form.engineer_id, editingId);
+    if (!owner) return true;
+    return window.confirm(
+      `${form.engineer_id.trim()} is already used by ${owner.name}.\n\n` +
+      `Next free number is ${getNextEngineerId([...engineers, ...admins])}.\n\nSave with the duplicate anyway?`
+    );
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.name.trim() || !form.email.trim()) {
@@ -210,6 +233,7 @@ export default function Engineers() {
       setError('Enter a password, or tick "Email a welcome message" so they can set their own');
       return;
     }
+    if (!confirmEngineerIdNotDuplicate()) return;
     setSaving(true);
     setError('');
     try {
@@ -507,7 +531,7 @@ Use the Welcome Email button to try again.`);
               <select
                 className="form-select"
                 value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value })}
+                onChange={(e) => setForm(withSuggestedEngineerId({ ...form, role: e.target.value }))}
               >
                 <option value="engineer">Engineer</option>
                 <option value="admin">Admin</option>
@@ -558,7 +582,9 @@ Use the Welcome Email button to try again.`);
                     onChange={(e) => setForm({ ...form, engineer_id: e.target.value })}
                     placeholder="ENG-001"
                   />
-                  <div className="form-hint">Optional identifier for timesheets</div>
+                  <div className="form-hint">
+                    {modal === 'add' ? 'Next free number filled in. Change it if you need to.' : 'Optional identifier for timesheets'}
+                  </div>
                 </div>
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 16 }}>
                   <div style={{ fontWeight: 600, marginBottom: 12 }}>Tax Information</div>
