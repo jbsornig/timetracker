@@ -5,6 +5,8 @@ import WelcomeEmailButton, { sendWelcomeEmail } from '../components/WelcomeEmail
 import DataExportControls from '../components/DataExportControls';
 import { getLocalToday } from '../local-date';
 import { getNextEngineerId, findEngineerIdOwner } from '../engineer-id';
+import { sortUsers, nextSort, DEFAULT_USER_SORT } from '../user-sort';
+import SortableHeader from '../components/SortableHeader';
 
 function formatPhone(value) {
   const digits = value.replace(/\D/g, '').slice(0, 10);
@@ -34,6 +36,8 @@ export default function Engineers() {
   const [dataExportEngineer, setDataExportEngineer] = useState(null);
   const [form, setForm] = useState(emptyUser);
   const [admins, setAdmins] = useState([]);
+  const [engineerSort, setEngineerSort] = useState(DEFAULT_USER_SORT);
+  const [adminSort, setAdminSort] = useState(DEFAULT_USER_SORT);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [selectedEngineer, setSelectedEngineer] = useState(null);
@@ -84,7 +88,10 @@ export default function Engineers() {
     }).length;
   };
 
-  const displayedEngineers = showInactive ? engineers : engineers.filter(e => e.active !== 0);
+  const displayedEngineers = sortUsers(showInactive ? engineers : engineers.filter(e => e.active !== 0), engineerSort);
+  const sortedAdmins = sortUsers(admins, adminSort);
+  const sortEngineersBy = (key) => setEngineerSort(nextSort(engineerSort, key));
+  const sortAdminsBy = (key) => setAdminSort(nextSort(adminSort, key));
   const selectedEngineers = displayedEngineers.filter(e => emailSelections[e.id]);
 
   const handleSendEmail = async () => {
@@ -341,14 +348,14 @@ Use the Welcome Email button to try again.`);
             <table>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Last Login</th>
+                  <SortableHeader label="Name" sortKey="name" sort={adminSort} onSort={sortAdminsBy} />
+                  <SortableHeader label="Email" sortKey="email" sort={adminSort} onSort={sortAdminsBy} />
+                  <SortableHeader label="Last Login" sortKey="last_login" sort={adminSort} onSort={sortAdminsBy} />
                   <th style={{ width: 180 }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {admins.map((admin) => (
+                {sortedAdmins.map((admin) => (
                   <tr key={admin.id}>
                     <td><strong>{admin.name}</strong></td>
                     <td>{admin.email}</td>
@@ -418,12 +425,12 @@ Use the Welcome Email button to try again.`);
                       style={{ width: 14, height: 14 }}
                     />
                   </th>
-                  <th>Name</th>
-                  <th>Email</th>
-                  <th>Engineer ID</th>
-                  <th>Bank</th>
-                  <th>Holiday Pay</th>
-                  <th>Last Login</th>
+                  <SortableHeader label="Name" sortKey="name" sort={engineerSort} onSort={sortEngineersBy} />
+                  <SortableHeader label="Email" sortKey="email" sort={engineerSort} onSort={sortEngineersBy} />
+                  <SortableHeader label="Engineer ID" sortKey="engineer_id" sort={engineerSort} onSort={sortEngineersBy} />
+                  <SortableHeader label="Bank" sortKey="bank" sort={engineerSort} onSort={sortEngineersBy} />
+                  <SortableHeader label="Holiday Pay" sortKey="holiday_pay" sort={engineerSort} onSort={sortEngineersBy} />
+                  <SortableHeader label="Last Login" sortKey="last_login" sort={engineerSort} onSort={sortEngineersBy} />
                   <th>Projects</th>
                   <th style={{ width: 180 }}>Actions</th>
                 </tr>
