@@ -98,4 +98,6 @@ function getCarryForwardRanges(db, periodStart) {
     .map(({ user_id: userId, range }) => ({ user_id: userId, ...range }));
 }
 
-module.exports = { computeCarryRange, getCarryForwardRanges, getCarryRangeForUser };
+module.exports = {
+  computeCarryRange, getCarryForwardRanges, getCarryRangeForUser, firstOfMonthShifted, endOfMonthShifted,
+};

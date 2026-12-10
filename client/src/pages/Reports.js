@@ -5,11 +5,18 @@ import CustomerRevenueReport from '../components/CustomerRevenueReport';
 import EngineerStatementReport from '../components/EngineerStatementReport';
 import PastDueStatements from '../components/PastDueStatements';
 import { getLocalToday } from '../local-date';
+import LateTimesheetsPanel from '../components/LateTimesheetsPanel';
+import { addIncludedLateRows, toggleLateTimesheet } from '../late-timesheets';
 
 // "Nov 1 – Nov 30" for hours carried forward from before the pay period
 function formatCarryRange(start, end) {
   const format = (dateStr) => new Date(dateStr + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  return `${format(start)} – ${format(end)}`;
+  return start === end ? format(start) : `${format(start)} – ${format(end)}`;
+}
+
+// A timesheet approved after the payroll that covered its dates had already run
+function formatLateTimesheet(timesheetId, start, end) {
+  return `late timesheet #${timesheetId} (${formatCarryRange(start, end)})`;
 }
 
 function formatCurrency(amount) {
@@ -83,6 +90,9 @@ export default function Reports() {
   const [hoursEngineerFilter, setHoursEngineerFilter] = useState('');
   const [hoursCustomerFilter, setHoursCustomerFilter] = useState('');
   const [payrollData, setPayrollData] = useState([]);
+  const [lateTimesheets, setLateTimesheets] = useState([]);
+  const [includedLateIds, setIncludedLateIds] = useState([]);
+  const [lateBusyId, setLateBusyId] = useState(null);
   const [payrollHolidays, setPayrollHolidays] = useState([]);
   const [budgetData, setBudgetData] = useState([]);
   const [budgetCustomerFilter, setBudgetCustomerFilter] = useState('');
@@ -210,6 +220,8 @@ export default function Reports() {
         `/reports/payroll?period_start=${dateRange.period_start}&period_end=${dateRange.period_end}`
       );
       setPayrollData(response.data || []);
+      setLateTimesheets(response.lateTimesheets || []);
+      setIncludedLateIds([]);
       setPayrollHolidays(response.holidays || []);
       setUnclearedAdvances(response.unclearedAdvances || []);
       setPendingAdjustments(response.pendingAdjustments || []);
@@ -635,9 +647,11 @@ export default function Reports() {
             period_end: dateRange.period_end,
             payment_method: 'ACH',
             reference_number: null,
-            notes: row.carry_start
-              ? `Payroll for ${dateRange.period_start} to ${dateRange.period_end}, plus hours owed from ${row.carry_start} to ${row.carry_end}`
-              : `Payroll for ${dateRange.period_start} to ${dateRange.period_end}`
+            notes: [
+              `Payroll for ${dateRange.period_start} to ${dateRange.period_end}`,
+              row.carry_start ? `plus hours owed from ${row.carry_start} to ${row.carry_end}` : null,
+              row.late_timesheet_ids ? `plus late timesheet ${row.late_timesheet_ids.map(id => `#${id}`).join(', ')}` : null,
+            ].filter(Boolean).join(', ')
           }
         });
         // Mark timesheets as paid for this engineer/period
@@ -657,6 +671,19 @@ export default function Reports() {
           await apiFetch('/timesheets/mark-paid', {
             method: 'POST',
             body: { user_id: row.user_id, period_start: row.carry_start, period_end: row.carry_end, hourly_only: true }
+          });
+        }
+        // Timesheets approved after the payroll covering their dates ran
+        if (row.late_timesheet_ids) {
+          await apiFetch('/timesheets/mark-paid', {
+            method: 'POST',
+            body: {
+              user_id: row.user_id,
+              period_start: dateRange.period_start,
+              period_end: dateRange.period_end,
+              paid_date: getLocalToday(),
+              timesheet_ids: row.late_timesheet_ids
+            }
           });
         }
         // Clear any uncleared advances for this engineer
@@ -683,6 +710,30 @@ export default function Reports() {
     }
   };
 
+  const handleMarkLateAlreadyPaid = async (row) => {
+    const message = `Mark timesheet #${row.late_timesheet_id} for ${row.engineer_name} (${formatCurrency(row.total_pay || 0)}) as already paid?\n\n` +
+      'Only do this if it was paid in an earlier payroll. It will not be paid again and will stop showing here.';
+    if (!window.confirm(message)) return;
+    setLateBusyId(row.late_timesheet_id);
+    try {
+      await apiFetch('/timesheets/mark-paid', {
+        method: 'POST',
+        body: {
+          user_id: row.user_id,
+          period_start: dateRange.period_start,
+          period_end: dateRange.period_end,
+          paid_date: getLocalToday(),
+          timesheet_ids: [row.late_timesheet_id]
+        }
+      });
+      await loadPayrollData();
+    } catch (e) {
+      alert(`Could not mark timesheet #${row.late_timesheet_id} as paid: ${e.message}`);
+    } finally {
+      setLateBusyId(null);
+    }
+  };
+
   const handleUndoPayment = async (row) => {
     if (!window.confirm(`Undo payment for ${row.engineer_name}?\n\nThis will delete the payment record and unmark their timesheets so they appear unpaid again.`)) return;
     try {
@@ -696,7 +747,8 @@ export default function Reports() {
           period_start: unmarkStart,
           period_end: unmarkEnd,
           include_carry_forward: true,
-          report_period_start: dateRange.period_start
+          report_period_start: dateRange.period_start,
+          payment_date: row.paid_payment_date
         }
       });
       loadPayrollData();
@@ -730,12 +782,20 @@ export default function Reports() {
   }, {});
 
   // Group payroll by engineer for summary
-  const payrollByEngineer = payrollData.reduce((acc, row) => {
+  // Report rows plus any late timesheets ticked "Add to this payroll"
+  const paidUserIdsForLate = new Set(paidForPeriod.map(p => p.user_id));
+  const payrollRows = addIncludedLateRows(payrollData, lateTimesheets, includedLateIds, paidUserIdsForLate);
+
+  const payrollByEngineer = payrollRows.reduce((acc, row) => {
     const key = row.engineer_name;
     if (!acc[key]) {
       acc[key] = { engineer_name: row.engineer_name, engineer_id: row.engineer_id, user_id: row.user_id, total_hours: 0, gross_pay: 0, total_pay: 0, holiday_hours: 0, holiday_pay: 0, advance_deduction: 0, pay_delay_months: row.pay_delay_months || 0, pay_period_label: row.pay_period_label || null, pay_period_start: row.pay_period_start || null, pay_period_end: row.pay_period_end || null };
     }
-    if (row.is_carry_forward) {
+    if (row.late_timesheet_id) {
+      acc[key].late_timesheet_ids = [...(acc[key].late_timesheet_ids || []), row.late_timesheet_id];
+      acc[key].late_hours = (acc[key].late_hours || 0) + (row.total_hours || 0);
+      acc[key].late_pay = (acc[key].late_pay || 0) + (row.total_pay || 0);
+    } else if (row.is_carry_forward) {
       acc[key].carry_hours = (acc[key].carry_hours || 0) + (row.total_hours || 0);
       acc[key].carry_pay = (acc[key].carry_pay || 0) + (row.total_pay || 0);
       acc[key].carry_start = row.carry_start;
@@ -774,6 +834,7 @@ export default function Reports() {
       existing.adjustment_deduction = 0;
       existing.paid_amount = paid.amount;
       existing.payment_id = paid.payment_id;
+      existing.paid_payment_date = paid.payment_date;
     } else {
       payrollByEngineer[paid.engineer_name] = {
         engineer_name: paid.engineer_name,
@@ -788,6 +849,7 @@ export default function Reports() {
         adjustment_deduction: 0,
         paid_amount: paid.amount,
         payment_id: paid.payment_id,
+        paid_payment_date: paid.payment_date,
         pay_delay_months: 0,
         pay_period_label: null,
         pay_period_start: null,
@@ -804,7 +866,7 @@ export default function Reports() {
   const hasAnyAdvances = unclearedAdvances.length > 0;
   const hasAnyAdjustments = pendingAdjustments.length > 0;
   const totalAdvanceDeductions = payrollSummary.reduce((s, r) => s + r.advance_deduction, 0);
-  const unpaidBilled = payrollData.filter(r => !paidUserIds.has(r.user_id)).reduce((s, r) => s + (r.total_billed || 0), 0);
+  const unpaidBilled = payrollRows.filter(r => !paidUserIds.has(r.user_id)).reduce((s, r) => s + (r.total_billed || 0), 0);
   const paidBilled = paidDetailData.reduce((s, r) => s + (r.total_billed || 0), 0);
   const billedTotal = unpaidBilled + paidBilled;
   const payrollTotals = payrollSummary.reduce(
@@ -1191,7 +1253,7 @@ export default function Reports() {
               <button className="btn btn-primary" type="submit" disabled={loading}>
                 {loading ? 'Loading...' : 'Run Report'}
               </button>
-              {(payrollData.length > 0 || paidForPeriod.length > 0) && (
+              {(payrollRows.length > 0 || paidForPeriod.length > 0) && (
                 <>
                   <button className="btn btn-secondary" type="button" onClick={() => window.print()}>
                     Print Report
@@ -1204,13 +1266,21 @@ export default function Reports() {
             </div>
           </form>
 
-          {payrollData.length === 0 && paidForPeriod.length === 0 ? (
+          {payrollRows.length === 0 && paidForPeriod.length === 0 && lateTimesheets.length === 0 ? (
             <div className="empty-state no-print">
               <h3>No data</h3>
               <p>Select a date range and run the report to see payroll data.</p>
             </div>
           ) : (
             <>
+              <LateTimesheetsPanel
+                lateRows={lateTimesheets}
+                includedIds={includedLateIds}
+                paidUserIds={paidUserIdsForLate}
+                onToggle={(timesheetId) => setIncludedLateIds(toggleLateTimesheet(includedLateIds, timesheetId))}
+                onMarkAlreadyPaid={handleMarkLateAlreadyPaid}
+                busyId={lateBusyId}
+              />
               {/* Print Header */}
               <div className="print-only" style={{ marginBottom: 20, textAlign: 'center' }}>
                 <h1 style={{ margin: 0, fontSize: 24 }}>Engineer Payroll Report</h1>
@@ -1294,6 +1364,12 @@ export default function Reports() {
                                 Includes {row.carry_hours.toFixed(2)} hrs ({formatCurrency(row.carry_pay)}) owed from {formatCarryRange(row.carry_start, row.carry_end)}
                               </div>
                             )}
+                            {row.late_hours > 0 && !isPaid && (
+                              <div style={{ fontSize: 10, color: '#b45309', marginTop: 2 }}
+                                title="Approved after the payroll for those dates had already been paid">
+                                Includes {row.late_hours.toFixed(2)} hrs ({formatCurrency(row.late_pay)}) from late timesheet {row.late_timesheet_ids.map(id => `#${id}`).join(', ')}
+                              </div>
+                            )}
                           </td>
                           <td style={{ fontFamily: 'DM Mono, monospace', fontSize: 13 }}>{row.engineer_id || '-'}</td>
                           <td style={{ fontFamily: 'DM Mono, monospace' }}>{(row.total_hours || 0).toFixed(2)}</td>
@@ -1337,7 +1413,7 @@ export default function Reports() {
                   </table>
                 </div>
                 {payrollDetailEngineer && (() => {
-                  const unpaidDetails = payrollData.filter(r => r.engineer_name === payrollDetailEngineer);
+                  const unpaidDetails = payrollRows.filter(r => r.engineer_name === payrollDetailEngineer);
                   const paidDetails = paidDetailData.filter(r => r.engineer_name === payrollDetailEngineer);
                   const details = [...unpaidDetails, ...paidDetails];
                   const summary = payrollSummary.find(r => r.engineer_name === payrollDetailEngineer);
@@ -1383,7 +1459,13 @@ export default function Reports() {
                                 <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
                                   <td style={{ padding: '8px 6px', fontSize: 13 }}>
                                     {d.project_name}
-                                    {d.is_carry_forward && <div style={{ fontSize: 11, color: '#b45309' }}>Owed from {formatCarryRange(d.carry_start, d.carry_end)}</div>}
+                                    {d.is_carry_forward && (
+                                      <div style={{ fontSize: 11, color: '#b45309' }}>
+                                        {d.late_timesheet_id
+                                          ? `Owed from ${formatLateTimesheet(d.late_timesheet_id, d.carry_start, d.carry_end)}`
+                                          : `Owed from ${formatCarryRange(d.carry_start, d.carry_end)}`}
+                                      </div>
+                                    )}
                                   </td>
                                   <td style={{ padding: '8px 6px', fontSize: 11, color: 'var(--text-secondary)' }}>
                                     {d.is_holiday_pay ? 'Holiday' : d.pay_type === 'piece_rate' ? 'Piece Rate' : d.pay_type === 'fixed_monthly' ? 'Fixed Mo.' : d.pay_type === 'fixed_price' ? 'Fixed' : 'Hourly'}
@@ -1528,7 +1610,7 @@ export default function Reports() {
                     </tr>
                   </thead>
                   <tbody>
-                    {[...payrollData, ...paidDetailData].map((row, idx) => {
+                    {[...payrollRows, ...paidDetailData].map((row, idx) => {
                       const isFixed = row.pay_type === 'fixed_price';
                       const isPieceRate = row.pay_type === 'piece_rate';
                       const isFixedMonthly = row.pay_type === 'fixed_monthly';
@@ -1548,7 +1630,13 @@ export default function Reports() {
                                 {isFixed && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Fixed Price)</span>}
                                 {isPieceRate && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Piece Rate)</span>}
                                 {isFixedMonthly && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Monthly)</span>}
-                                {row.is_carry_forward && <span style={{ marginLeft: 6, fontSize: 11, color: '#b45309', fontWeight: 500 }}>(owed from {formatCarryRange(row.carry_start, row.carry_end)})</span>}
+                                {row.is_carry_forward && (
+                                  <span style={{ marginLeft: 6, fontSize: 11, color: '#b45309', fontWeight: 500 }}>
+                                    (owed from {row.late_timesheet_id
+                                      ? formatLateTimesheet(row.late_timesheet_id, row.carry_start, row.carry_end)
+                                      : formatCarryRange(row.carry_start, row.carry_end)})
+                                  </span>
+                                )}
                               </>
                             )}
                           </td>

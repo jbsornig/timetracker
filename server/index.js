@@ -23,6 +23,7 @@ const { refreshInvoiceStatus } = require('./invoice-status');
 const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
+const { findLateTimesheets } = require('./payroll-late-timesheets');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
@@ -5063,11 +5064,14 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   }
 
   // Hourly query function — handles overtime splitting per timesheet
-  function hourlyQuery(start, end, userIds, excludeIds, includePaid) {
+  function hourlyQuery(start, end, userIds, excludeIds, includePaid, onlyTimesheetIds = null) {
     const idFilter = userIds.length > 0
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
     const paidFilter = includePaid ? 'AND ts.paid_date IS NOT NULL' : 'AND ts.paid_date IS NULL';
+    const timesheetFilter = onlyTimesheetIds
+      ? `AND ts.id IN (${onlyTimesheetIds.map(id => parseInt(id, 10)).filter(Number.isInteger).join(',') || 'NULL'})`
+      : '';
     const rows = db.prepare(`
       SELECT ts.id as ts_id, ts.ot_hours as ts_ot_hours,
              u.id as user_id, u.name as engineer_name, u.engineer_id,
@@ -5084,7 +5088,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
           SELECT DISTINCT te2.timesheet_id FROM timesheet_entries te2
           WHERE te2.entry_date BETWEEN ? AND ? AND te2.hours > 0
         )
-        ${idFilter}
+        ${idFilter} ${timesheetFilter}
       ORDER BY u.name, p.name
     `).all(start, end);
 
@@ -5250,6 +5254,19 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     }))
   );
 
+  // Timesheets approved after the payroll covering their dates had already run (see
+  // payroll-late-timesheets.js). Not added to the report: some were paid but never stamped,
+  // so the admin decides on each one ("Add to this payroll" or "Already paid").
+  const lateTimesheets = findLateTimesheets(db, period_start).flatMap(late =>
+    hourlyQuery(late.start, late.end, [late.user_id], false, false, [late.timesheet_id]).map(row => ({
+      ...row,
+      is_carry_forward: true,
+      carry_start: late.start,
+      carry_end: late.end,
+      late_timesheet_id: late.timesheet_id,
+    }))
+  );
+
   const timesheetData = [...hourlyData, ...fixedMonthlyData, ...fixedPriceData, ...pieceRateData, ...carryForwardData];
 
   // Get holidays in the date range
@@ -5317,7 +5334,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   `).all(period_start, period_end);
 
   // Add pay_period_label for delayed engineers
-  for (const d of data) {
+  for (const d of [...data, ...lateTimesheets]) {
     if (d.pay_delay_months > 0) {
       const { start, end } = getShiftedMonthRange(period_start, d.pay_delay_months);
       d.pay_period_start = start;
@@ -5381,7 +5398,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     ORDER BY pa.created_at
   `).all();
 
-  res.json({ data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward });
+  res.json({ data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward, lateTimesheets });
 });
 
 // ACH Export - Generate Chase CSV file for payroll (supports GET for backward compat and POST with overrides)
@@ -7721,6 +7738,20 @@ app.post('/api/timesheets/mark-paid', auth, adminOnly, lockClosedYear.markPaid, 
   const db = getDb();
   const stamp = paid_date || new Date().toISOString().split('T')[0];
 
+  // Late timesheets (approved after their dates' payroll ran) are paid by id
+  if (req.body.timesheet_ids !== undefined) {
+    const timesheetIds = Array.isArray(req.body.timesheet_ids)
+      ? req.body.timesheet_ids.map(id => parseInt(id, 10)).filter(Number.isInteger)
+      : [];
+    if (timesheetIds.length === 0) return res.status(400).json({ error: 'timesheet_ids must be a list of timesheet ids' });
+    const late = db.prepare(`
+      UPDATE timesheets SET paid_date = ?
+      WHERE user_id = ? AND status = 'approved' AND paid_date IS NULL
+      AND id IN (${timesheetIds.map(() => '?').join(',')})
+    `).run(stamp, user_id, ...timesheetIds);
+    return res.json({ success: true, stamped: late.changes });
+  }
+
   // Hours carried forward from before the pay period are hourly only, so stamp nothing else
   if (req.body.hourly_only) {
     const carried = db.prepare(`
@@ -7826,6 +7857,15 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
           AND te.entry_date BETWEEN ? AND ? AND te.hours > 0
         )
       `).run(user_id, gap.start, gap.end).changes;
+    }
+    // Late timesheets that payment stamped: still late by the other payrolls, paid on or after its date
+    if (req.body.payment_date) {
+      const lateIds = findLateTimesheets(db, req.body.report_period_start || period_start,
+        { userId: user_id, paidSince: req.body.payment_date }).map(late => late.timesheet_id);
+      if (lateIds.length > 0) {
+        carriedCleared += db.prepare(`UPDATE timesheets SET paid_date = NULL WHERE id IN (${lateIds.map(() => '?').join(',')})`)
+          .run(...lateIds).changes;
+      }
     }
   }
 
