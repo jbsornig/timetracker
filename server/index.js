@@ -25,6 +25,7 @@ const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const { findLateTimesheets } = require('./payroll-late-timesheets');
 const projectAvailability = require('./project-availability');
+const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
@@ -2344,6 +2345,11 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
   if (req.user.role !== 'admin' && ts.user_id !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   if (ts.status === 'approved' && req.user.role !== 'admin') return res.status(400).json({ error: 'Cannot edit approved timesheet' });
 
+  if (!Array.isArray(entries)) return res.status(400).json({ error: 'entries must be a list' });
+  if (findForeignEntryIds(db, ts.id, entries).length > 0) {
+    return res.status(400).json({ error: 'Some of these days are not part of this timesheet. Reload the timesheet and try again.' });
+  }
+
   const entriesBlocked = getEntriesBlockedMessage(db, ts, entries);
   if (entriesBlocked) return res.status(400).json({ error: entriesBlocked });
 
@@ -2394,7 +2400,7 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
     }
   }
 
-  const update = db.prepare('UPDATE timesheet_entries SET start_time=?, end_time=?, hours=?, description=?, shift=?, lunch_break=? WHERE id=?');
+  const update = db.prepare('UPDATE timesheet_entries SET start_time=?, end_time=?, hours=?, description=?, shift=?, lunch_break=? WHERE id=? AND timesheet_id=?');
   const txn = db.transaction(() => {
     for (const e of entries) {
       // Skip invoiced entries — they're locked
@@ -2410,7 +2416,7 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
         // Subtract lunch break from hours
         hours = Math.max(0, hours - lunchBreak);
       }
-      update.run(e.start_time || null, e.end_time || null, hours, e.description || null, e.shift || 1, lunchBreak, e.id);
+      update.run(e.start_time || null, e.end_time || null, hours, e.description || null, e.shift || 1, lunchBreak, e.id, ts.id);
     }
   });
   txn();
