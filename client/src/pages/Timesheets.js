@@ -4,6 +4,7 @@ import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import PoLineUnitsPanel, { useMyPoLines } from '../components/PoLineUnitsPanel';
 import { getLineUnitsError, buildPoLinesRequest, getWholeMonth } from '../po-line-units';
+import { canSubmitAsOwner, getProxySubmittableDrafts, submitDrafts } from '../proxy-submit';
 import { getLocalToday, toLocalDateStr } from '../local-date';
 import { getStartsLabel, formatAvailableFrom } from '../project-availability';
 
@@ -319,6 +320,7 @@ export default function Timesheets() {
   const [confirmingMonth, setConfirmingMonth] = useState(false);
   const [actingAs, setActingAs] = useState(null);
   const [actingAsProjects, setActingAsProjects] = useState([]);
+  const [submittingAll, setSubmittingAll] = useState(false);
 
   // Generate month options for date filter (current month + past 12 months)
   const getMonthOptions = () => {
@@ -1016,6 +1018,24 @@ export default function Timesheets() {
   };
 
   // Fixed price timesheet handlers
+  const proxyDrafts = getProxySubmittableDrafts(sortedTimesheets, actingAs);
+
+  const handleSubmitAllProxyDrafts = async () => {
+    const count = proxyDrafts.length;
+    if (!window.confirm(`Submit ${count} draft${count === 1 ? '' : 's'} for ${actingAs.name} for approval?`)) return;
+    setSubmittingAll(true);
+    try {
+      const result = await submitDrafts(proxyDrafts, id => apiFetch(`/timesheets/${id}/submit`, { method: 'PUT' }));
+      await loadTimesheets();
+      if (result.failures.length > 0) {
+        const details = result.failures.map(f => `• ${f.draft.project_name || 'Timesheet'}${f.draft.po_line_number != null ? ` (Line ${f.draft.po_line_number})` : ''}: ${f.message}`).join('\n');
+        alert(`Submitted ${result.submitted} of ${count}. These were not submitted:\n${details}`);
+      }
+    } finally {
+      setSubmittingAll(false);
+    }
+  };
+
   const handleSubmitFixedPrice = async (id) => {
     if (!window.confirm('Submit this invoice for approval?')) return;
     try {
@@ -1682,9 +1702,16 @@ export default function Timesheets() {
           <span style={{ color: '#92400e', fontSize: 14, fontWeight: 600 }}>
             Proxy Mode: You are creating timesheets on behalf of <strong>{actingAs.name}</strong>. The engineer will see these as their own timesheets.
           </span>
-          <button className="btn btn-secondary" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => handleActAsChange('')}>
-            Exit Proxy Mode
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {proxyDrafts.length > 0 && (
+              <button className="btn btn-success" style={{ fontSize: 12, padding: '4px 10px' }} onClick={handleSubmitAllProxyDrafts} disabled={submittingAll}>
+                {submittingAll ? 'Submitting...' : `Submit all drafts (${proxyDrafts.length})`}
+              </button>
+            )}
+            <button className="btn btn-secondary" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => handleActAsChange('')}>
+              Exit Proxy Mode
+            </button>
+          </div>
         </div>
       )}
 
@@ -1989,7 +2016,7 @@ export default function Timesheets() {
                             )}
                           </>
                         )}
-                        {isFixedPrice && ts.status === 'draft' && !isAdmin && (
+                        {isFixedPrice && ts.status === 'draft' && canSubmitAsOwner(ts, { isAdmin, actingAs }) && (
                           <>
                             <button className="btn btn-secondary btn-sm" onClick={() => openEditFixedPrice(ts)} style={{ marginRight: 4 }}>
                               Edit
@@ -1999,7 +2026,7 @@ export default function Timesheets() {
                             </button>
                           </>
                         )}
-                        {isPieceRate && ts.status === 'draft' && !isAdmin && (
+                        {isPieceRate && ts.status === 'draft' && canSubmitAsOwner(ts, { isAdmin, actingAs }) && (
                           <>
                             <button className="btn btn-secondary btn-sm" onClick={() => openEditPieceRate(ts)} style={{ marginRight: 4 }}>
                               Edit
@@ -2146,7 +2173,7 @@ export default function Timesheets() {
                           Submit
                         </button>
                       )}
-                      {!isAdmin && isFixedPrice && ts.status === 'draft' && (
+                      {isFixedPrice && ts.status === 'draft' && canSubmitAsOwner(ts, { isAdmin, actingAs }) && (
                         <>
                           <button
                             className="btn btn-secondary btn-sm"
@@ -2162,7 +2189,7 @@ export default function Timesheets() {
                           </button>
                         </>
                       )}
-                      {!isAdmin && isPieceRate && ts.status === 'draft' && (
+                      {isPieceRate && ts.status === 'draft' && canSubmitAsOwner(ts, { isAdmin, actingAs }) && (
                         <>
                           <button
                             className="btn btn-secondary btn-sm"
