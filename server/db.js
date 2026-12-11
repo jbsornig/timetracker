@@ -6,6 +6,7 @@ const { migratePoLineBilling } = require('./po-line-billing');
 const { migratePasswordSetup } = require('./password-setup');
 const vendorBillPayments = require('./vendor-bill-payments');
 const invoiceCopyEmail = require('./invoice-copy-email');
+const projectAvailability = require('./project-availability');
 
 // Use persistent disk in production if available
 let DATA_DIR = __dirname;
@@ -930,6 +931,7 @@ function initSchema() {
 
   vendorBillPayments.createTables(db);
   invoiceCopyEmail.addColumns(db);
+  projectAvailability.addColumn(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_po_lines (

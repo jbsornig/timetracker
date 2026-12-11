@@ -4,8 +4,10 @@ import Modal from '../components/Modal';
 import ProjectPlantSummary from '../components/ProjectPlantSummary';
 import HoursBudgetModal from '../components/HoursBudgetModal';
 import { matchesProjectSearch } from '../project-search';
+import { getStartsLabel } from '../project-availability';
+import { getLocalToday } from '../local-date';
 
-const emptyProject = { customer_id: '', contact_id: '', name: '', description: '', po_number: '', po_amount: '', location: '', status: 'active', include_timesheets: true, show_invoice_period: true, project_type: 'hourly', total_cost: '', requires_daily_logs: true, billing_method: 'percentage', monthly_engineer_pay: '', monthly_invoice_amount: '', internal: false, edi_uom: '', edi_plant_code: '', edi_po_quantity: '', edi_unit_price: '', overtime_type: 'none', invoice_consolidate: false, unit_price: '', box_count: '' };
+const emptyProject = { customer_id: '', contact_id: '', name: '', description: '', po_number: '', po_amount: '', location: '', status: 'active', include_timesheets: true, show_invoice_period: true, project_type: 'hourly', total_cost: '', requires_daily_logs: true, billing_method: 'percentage', monthly_engineer_pay: '', monthly_invoice_amount: '', internal: false, edi_uom: '', edi_plant_code: '', edi_po_quantity: '', edi_unit_price: '', overtime_type: 'none', invoice_consolidate: false, unit_price: '', box_count: '', available_from: '' };
 
 const NO_ENGINEER_FILTER = 'none';
 
@@ -159,6 +161,7 @@ export default function Projects() {
       overtime_type: project.overtime_type || 'none',
       invoice_consolidate: project.invoice_consolidate === 1,
       box_count: project.box_count ?? '',
+      available_from: project.available_from || '',
     });
     setError('');
     if (project.customer_id) {
@@ -687,6 +690,9 @@ export default function Projects() {
                         {p.internal === 1 && (
                           <span className="badge" style={{ fontSize: 10, marginLeft: 4, background: '#dbeafe', color: '#1d4ed8' }}>Internal</span>
                         )}
+                        {getStartsLabel(p, getLocalToday()) && (
+                          <span className="badge" style={{ fontSize: 10, marginLeft: 4, background: '#fef3c7', color: '#92400e' }}>{getStartsLabel(p, getLocalToday())}</span>
+                        )}
                       </td>
                       <td>{p.customer_name}</td>
                       <td>{p.contact_name || '—'}</td>
@@ -1055,6 +1061,19 @@ export default function Projects() {
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
                 </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="project-available-from">Available From</label>
+                <input
+                  id="project-available-from"
+                  className="form-input"
+                  type="date"
+                  value={form.available_from}
+                  onChange={(e) => setForm({ ...form, available_from: e.target.value })}
+                />
+                <div className="form-hint">
+                  First day time can be charged. Engineers see the project but can't enter hours before this date. Leave blank for no limit.
+                </div>
               </div>
               <div className="form-group">
                 <label className="form-label">Box Count</label>

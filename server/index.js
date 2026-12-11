@@ -24,6 +24,7 @@ const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const { findLateTimesheets } = require('./payroll-late-timesheets');
+const projectAvailability = require('./project-availability');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
@@ -1511,10 +1512,14 @@ app.post('/api/projects', auth, adminOnly, (req, res) => {
   const { customer_id, contact_id, name, description, po_number, po_amount, location, status, include_timesheets, project_type, total_cost, requires_daily_logs, billing_method, monthly_engineer_pay, monthly_invoice_amount, internal, edi_uom, edi_plant_code, edi_po_quantity, edi_unit_price, overtime_type, invoice_consolidate, unit_price } = req.body;
   const db = getDb();
   let boxCount;
+  let availableFrom;
   try {
     boxCount = normalizeBoxCount(req.body.box_count);
+    availableFrom = projectAvailability.normalizeAvailableFrom(req.body.available_from);
   } catch (error) {
-    if (error instanceof BoxCountError) return res.status(400).json({ error: error.message });
+    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError) {
+      return res.status(400).json({ error: error.message });
+    }
     throw error;
   }
   if (po_number && po_number.trim()) {
@@ -1530,6 +1535,9 @@ app.post('/api/projects', auth, adminOnly, (req, res) => {
   if (boxCount !== null) {
     db.prepare('UPDATE projects SET box_count = ? WHERE id = ?').run(boxCount, result.lastInsertRowid);
   }
+  if (availableFrom !== null) {
+    db.prepare('UPDATE projects SET available_from = ? WHERE id = ?').run(availableFrom, result.lastInsertRowid);
+  }
   res.json({ id: result.lastInsertRowid, ...req.body });
 });
 
@@ -1537,10 +1545,14 @@ app.put('/api/projects/:id', auth, adminOnly, (req, res) => {
   const { customer_id, contact_id, name, description, po_number, po_amount, location, status, include_timesheets, project_type, total_cost, requires_daily_logs, billing_method, monthly_engineer_pay, monthly_invoice_amount, internal, edi_uom, edi_plant_code, edi_po_quantity, edi_unit_price, overtime_type, invoice_consolidate, confirm_inactive, unit_price } = req.body;
   const db = getDb();
   let boxCount;
+  let availableFrom;
   try {
     boxCount = normalizeBoxCount(req.body.box_count);
+    availableFrom = projectAvailability.normalizeAvailableFrom(req.body.available_from);
   } catch (error) {
-    if (error instanceof BoxCountError) return res.status(400).json({ error: error.message });
+    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError) {
+      return res.status(400).json({ error: error.message });
+    }
     throw error;
   }
 
@@ -1574,6 +1586,9 @@ app.put('/api/projects/:id', auth, adminOnly, (req, res) => {
   }
   if (req.body.box_count !== undefined) {
     db.prepare('UPDATE projects SET box_count = ? WHERE id = ?').run(boxCount, req.params.id);
+  }
+  if (req.body.available_from !== undefined) {
+    db.prepare('UPDATE projects SET available_from = ? WHERE id = ?').run(availableFrom, req.params.id);
   }
   res.json({ success: true });
 });
@@ -2064,13 +2079,30 @@ function createPoLineSubmission(db, res, { user_id, project_id, period_start, pe
   return res.json({ id: result.lastInsertRowid });
 }
 
+// "Available from" checks for edits (see project-availability.js)
+function getTimesheetPeriodBlockedMessage(db, projectId, periodEnd) {
+  const project = db.prepare('SELECT available_from FROM projects WHERE id = ?').get(projectId);
+  return projectAvailability.getPeriodBlockedMessage(project?.available_from, periodEnd);
+}
+
+function getEntriesBlockedMessage(db, ts, entries) {
+  const project = db.prepare('SELECT available_from FROM projects WHERE id = ?').get(ts.project_id);
+  if (!project?.available_from || !Array.isArray(entries)) return null;
+  const datesById = new Map(db.prepare('SELECT id, entry_date FROM timesheet_entries WHERE timesheet_id = ?')
+    .all(ts.id).map(row => [row.id, row.entry_date]));
+  const checked = entries
+    .filter(entry => datesById.has(entry.id))
+    .map(entry => ({ entry_date: datesById.get(entry.id), has_hours: Boolean(entry.start_time && entry.end_time) }));
+  return projectAvailability.getEntriesBlockedMessage(project.available_from, checked);
+}
+
 app.post('/api/timesheets', auth, lockClosedYear.timesheet, (req, res) => {
   const { project_id, week_ending, period_start, period_end, percentage, monthly_hours, description, ot_hours } = req.body;
   const user_id = req.user.role === 'admin' && req.body.user_id ? req.body.user_id : req.user.id;
   const db = getDb();
 
   // Check project type and settings
-  const project = db.prepare('SELECT project_type, total_cost, requires_daily_logs, po_amount, status, billing_method, monthly_engineer_pay, monthly_invoice_amount, overtime_type, unit_price FROM projects WHERE id = ?').get(project_id);
+  const project = db.prepare('SELECT project_type, total_cost, requires_daily_logs, po_amount, status, billing_method, monthly_engineer_pay, monthly_invoice_amount, overtime_type, unit_price, available_from FROM projects WHERE id = ?').get(project_id);
   if (!project) {
     return res.status(404).json({ error: 'Project not found' });
   }
@@ -2121,6 +2153,12 @@ app.post('/api/timesheets', auth, lockClosedYear.timesheet, (req, res) => {
   // Block timesheets against closed projects
   if (project.status === 'closed') {
     return res.status(400).json({ error: 'This project is closed and cannot accept new timesheets.' });
+  }
+
+  // Block time dated before the PO's "Available from" day (weekly sheets are checked per day on save)
+  const notYetOpen = projectAvailability.getPeriodBlockedMessage(project.available_from, week_ending || period_end);
+  if (notYetOpen) {
+    return res.status(400).json({ error: notYetOpen });
   }
 
   const isMonthly = project.project_type !== 'fixed_price' && project.project_type !== 'piece_rate' && project.requires_daily_logs === 0;
@@ -2250,6 +2288,8 @@ app.put('/api/timesheets/:id/fixed-price', auth, lockClosedYear.timesheet, (req,
   if (!ts) return res.status(404).json({ error: 'Not found' });
   if (req.user.role !== 'admin' && ts.user_id !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   if (ts.status === 'approved') return res.status(400).json({ error: 'Cannot edit approved timesheet' });
+  const periodBlocked = getTimesheetPeriodBlockedMessage(db, ts.project_id, period_end);
+  if (periodBlocked) return res.status(400).json({ error: periodBlocked });
 
   // Get engineer's total_payment for this project
   const ep = db.prepare('SELECT total_payment FROM engineer_projects WHERE user_id = ? AND project_id = ?').get(ts.user_id, ts.project_id);
@@ -2268,6 +2308,8 @@ app.put('/api/timesheets/:id/piece-rate', auth, lockClosedYear.timesheet, (req, 
   if (!ts) return res.status(404).json({ error: 'Not found' });
   if (req.user.role !== 'admin' && ts.user_id !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   if (ts.status === 'approved') return res.status(400).json({ error: 'Cannot edit approved timesheet' });
+  const periodBlocked = getTimesheetPeriodBlockedMessage(db, ts.project_id, period_end);
+  if (periodBlocked) return res.status(400).json({ error: periodBlocked });
   const unitCount = parseFloat(units);
   if (!unitCount || unitCount <= 0) return res.status(400).json({ error: 'Number of units is required and must be positive' });
 
@@ -2301,6 +2343,9 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
   if (!ts) return res.status(404).json({ error: 'Not found' });
   if (req.user.role !== 'admin' && ts.user_id !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   if (ts.status === 'approved' && req.user.role !== 'admin') return res.status(400).json({ error: 'Cannot edit approved timesheet' });
+
+  const entriesBlocked = getEntriesBlockedMessage(db, ts, entries);
+  if (entriesBlocked) return res.status(400).json({ error: entriesBlocked });
 
   // For admin editing approved timesheets, identify invoiced entries to skip
   const invoicedEntryIds = new Set();

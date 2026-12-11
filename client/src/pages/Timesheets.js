@@ -4,6 +4,7 @@ import { apiFetch } from '../api';
 import Modal from '../components/Modal';
 import PoLineUnitsPanel, { useMyPoLines, findSelectedLine } from '../components/PoLineUnitsPanel';
 import { getLocalToday, toLocalDateStr } from '../local-date';
+import { getStartsLabel, formatAvailableFrom } from '../project-availability';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -2426,11 +2427,16 @@ export default function Timesheets() {
                     const typeLabel = isPR ? '[Piece Rate]' : isFixed ? '[Fixed]' : p.requires_daily_logs === 0 ? '[Monthly]' : '';
                     return (
                       <option key={p.id} value={p.id} disabled={fullyUsed}>
-                        {p.name} ({p.customer_name}) {typeLabel}{fullyUsed ? ' — FULLY USED' : ''}
+                        {p.name} ({p.customer_name}) {typeLabel}{fullyUsed ? ' — FULLY USED' : ''}{getStartsLabel(p, getLocalToday()) ? ` — ${getStartsLabel(p, getLocalToday())}` : ''}
                       </option>
                     );
                   })}
                 </select>
+                {getStartsLabel(newFormProject, getLocalToday()) && (
+                  <div className="form-hint" style={{ color: '#92400e' }}>
+                    This PO opens for time on {formatAvailableFrom(newFormProject.available_from)}. You can't enter hours before that day.
+                  </div>
+                )}
                 {isAdmin && !actingAs && (() => {
                   const sel = proxyProjects.find(p => String(p.id) === String(newForm.project_id));
                   if (!sel) return null;
