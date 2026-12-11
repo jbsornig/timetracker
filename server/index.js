@@ -26,6 +26,7 @@ const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carry
 const { findLateTimesheets } = require('./payroll-late-timesheets');
 const projectAvailability = require('./project-availability');
 const { findForeignEntryIds } = require('./timesheet-entry-ownership');
+const { createPoLineSubmissions } = require('./po-line-submissions');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
@@ -2197,6 +2198,14 @@ app.post('/api/timesheets', auth, lockClosedYear.timesheet, (req, res) => {
     if (project.project_type === 'piece_rate') {
       if (!period_start || !period_end) {
         return res.status(400).json({ error: 'Period start and end are required' });
+      }
+      if (usesPoLines && req.body.po_lines !== undefined) {
+        try {
+          const ids = createPoLineSubmissions(db, { user_id, project_id, period_start, period_end, lines: req.body.po_lines });
+          return res.json({ id: ids[0], ids });
+        } catch (err) {
+          return sendPoLineError(res, err);
+        }
       }
       const units = parseFloat(req.body.units);
       if (!units || units <= 0) {

@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 import Modal from '../components/Modal';
-import PoLineUnitsPanel, { useMyPoLines, findSelectedLine } from '../components/PoLineUnitsPanel';
+import PoLineUnitsPanel, { useMyPoLines } from '../components/PoLineUnitsPanel';
+import { getLineUnitsError, buildPoLinesRequest, getWholeMonth } from '../po-line-units';
 import { getLocalToday, toLocalDateStr } from '../local-date';
 import { getStartsLabel, formatAvailableFrom } from '../project-availability';
 
@@ -607,7 +608,7 @@ export default function Timesheets() {
     if (!loading && localStorage.getItem('openNewTimesheet') === 'true') {
       localStorage.removeItem('openNewTimesheet');
       const today = getLocalToday();
-      setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '' });
+      setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '', line_units: {} });
       setError('');
       setModal('new');
     }
@@ -615,7 +616,7 @@ export default function Timesheets() {
 
   const openNew = () => {
     const today = getLocalToday();
-    setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '' });
+    setNewForm({ project_id: '', week_ending: getNextSunday(), period_start: today, period_end: today, percentage: '', units: '', line_units: {} });
     setError('');
     setModal('new');
   };
@@ -633,7 +634,17 @@ export default function Timesheets() {
       return;
     }
 
-    if (isPieceRate) {
+    if (isPieceRate && newFormPoLines.lines.length > 0) {
+      if (!newForm.period_start || !newForm.period_end) {
+        setError('Month is required');
+        return;
+      }
+      const linesError = getLineUnitsError(newFormPoLines.lines, newForm.line_units || {});
+      if (linesError) {
+        setError(linesError);
+        return;
+      }
+    } else if (isPieceRate) {
       if (!newForm.period_start || !newForm.period_end || !newForm.units) {
         setError('Month and number of units are required');
         return;
@@ -642,17 +653,6 @@ export default function Timesheets() {
       if (isNaN(units) || units <= 0) {
         setError('Units must be a positive number');
         return;
-      }
-      if (newFormPoLines.lines.length > 0) {
-        const line = findSelectedLine(newFormPoLines.lines, newForm.po_line_number);
-        if (!line) {
-          setError('Choose which PO line these units are for');
-          return;
-        }
-        if (units > line.remaining_units) {
-          setError(`Only ${line.remaining_units} units are left on PO line ${line.line_number}`);
-          return;
-        }
       }
     } else if (isFixedPrice && isMonthlyInstallment) {
       if (!newForm.period_start || !newForm.period_end) {
@@ -712,14 +712,18 @@ export default function Timesheets() {
     setError('');
     try {
       let body;
-      if (isPieceRate) {
-        const line = findSelectedLine(newFormPoLines.lines, newForm.po_line_number);
+      if (isPieceRate && newFormPoLines.lines.length > 0) {
+        body = {
+          project_id: newForm.project_id,
+          ...getWholeMonth(newForm.period_start),
+          po_lines: buildPoLinesRequest(newFormPoLines.lines, newForm.line_units || {}),
+        };
+      } else if (isPieceRate) {
         body = {
           project_id: newForm.project_id,
           period_start: newForm.period_start,
           period_end: newForm.period_end,
           units: parseFloat(newForm.units),
-          ...(line ? { po_line_number: line.line_number } : {}),
         };
       } else if (isFixedPrice && isMonthlyInstallment) {
         body = { project_id: newForm.project_id, period_start: newForm.period_start, period_end: newForm.period_end };
@@ -2549,9 +2553,8 @@ export default function Timesheets() {
                   {newFormPoLines.lines.length > 0 ? (
                     <PoLineUnitsPanel
                       lines={newFormPoLines.lines}
-                      lineNumber={newForm.po_line_number}
-                      onLineChange={(value) => setNewForm({ ...newForm, po_line_number: value })}
-                      units={newForm.units}
+                      lineUnits={newForm.line_units || {}}
+                      onUnitsChange={(lineNumber, value) => setNewForm({ ...newForm, line_units: { ...(newForm.line_units || {}), [lineNumber]: value } })}
                     />
                   ) : (
                   <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 8, marginBottom: 16 }}>
@@ -2583,6 +2586,7 @@ export default function Timesheets() {
                       }}
                     />
                   </div>
+                  {newFormPoLines.lines.length === 0 && (
                   <div className="form-group">
                     <label className="form-label">Units Produced *</label>
                     <input
@@ -2596,6 +2600,7 @@ export default function Timesheets() {
                       style={{ width: 150 }}
                     />
                   </div>
+                  )}
                   {newForm.units > 0 && newFormPoLines.lines.length === 0 && (
                     <div style={{ background: '#f0fdf4', padding: 12, borderRadius: 8, marginTop: 12 }}>
                       <div style={{ fontSize: 14, fontWeight: 600, color: '#16a34a' }}>

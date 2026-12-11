@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
+import { summarizeLineUnits } from '../po-line-units';
 
-// Piece-rate projects with customer PO lines: an engineer reports units against the PO line(s)
-// they are assigned to and is paid that line's rate per unit.
+// Piece-rate projects with customer PO lines: an engineer reports units against the PO lines
+// they are assigned to, one box per line, and is paid each line's rate per unit.
 
 function formatMoney(amount) {
   return `$${(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -29,54 +30,77 @@ export function useMyPoLines(projectId, actingUserId, enabled) {
   return state;
 }
 
-export function findSelectedLine(lines, lineNumber) {
-  if (lines.length === 1) return lines[0];
-  return lines.find(l => String(l.line_number) === String(lineNumber)) || null;
+const cellStyle = { padding: '6px 8px', borderBottom: '1px solid #e2e8f0', fontSize: 13 };
+const numberCellStyle = { ...cellStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
+
+function formatUnits(value) {
+  return (value || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-export default function PoLineUnitsPanel({ lines, lineNumber, onLineChange, units }) {
-  const selected = findSelectedLine(lines, lineNumber);
-  const unitCount = parseFloat(units) || 0;
-  const overLimit = selected && unitCount > selected.remaining_units;
+export default function PoLineUnitsPanel({ lines, lineUnits, onUnitsChange }) {
+  const summary = summarizeLineUnits(lines, lineUnits);
 
   return (
-    <>
-      <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 8, marginBottom: 16 }}>
-        <div style={{ fontSize: 13, color: '#0369a1', fontWeight: 600, marginBottom: 4 }}>Piece Rate — PO Line</div>
-        {lines.length > 1 ? (
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label" htmlFor="po-line-select">PO Line *</label>
-            <select id="po-line-select" className="form-select" value={lineNumber || ''} onChange={(e) => onLineChange(e.target.value)}>
-              <option value="">Select the line you built...</option>
-              {lines.map(l => (
-                <option key={l.line_number} value={l.line_number}>Line {l.line_number} — {l.description}</option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <div style={{ fontSize: 13, color: '#1e293b' }}>Line {lines[0].line_number} — {lines[0].description}</div>
-        )}
-        {selected && (
-          <div style={{ fontSize: 13, color: '#64748b', marginTop: 6 }}>
-            Pay rate: <strong>{formatMoney(selected.pay_per_unit)}/unit</strong>
-            {' · '}{selected.remaining_units} of {selected.po_quantity} units left on the PO
-          </div>
-        )}
+    <div style={{ background: '#f0f9ff', padding: 12, borderRadius: 8, marginBottom: 16 }}>
+      <div style={{ fontSize: 13, color: '#0369a1', fontWeight: 600, marginBottom: 4 }}>Piece Rate — Units per PO Line</div>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
+        Enter units on each line you're billing this month. Leave the others blank.
       </div>
-      {selected && unitCount > 0 && (
-        <div style={{ background: overLimit ? '#fef2f2' : '#f0fdf4', padding: 12, borderRadius: 8, marginBottom: 12 }}>
-          {overLimit ? (
-            <div style={{ fontSize: 13, fontWeight: 600, color: '#dc2626' }}>
-              Only {selected.remaining_units} units are left on this PO line.
-            </div>
-          ) : (
-            <>
-              <div style={{ fontSize: 14, fontWeight: 600, color: '#16a34a' }}>Your Pay: {formatMoney(unitCount * selected.pay_per_unit)}</div>
-              <div style={{ fontSize: 12, color: '#64748b' }}>{unitCount} units x {formatMoney(selected.pay_per_unit)}/unit</div>
-            </>
-          )}
-        </div>
-      )}
-    </>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', background: '#fff' }}>
+          <thead>
+            <tr style={{ color: '#475569', textAlign: 'left' }}>
+              <th style={cellStyle}>Line</th>
+              <th style={{ ...numberCellStyle, textAlign: 'right' }}>Left</th>
+              <th style={{ ...numberCellStyle, textAlign: 'right' }}>Units</th>
+              <th style={{ ...numberCellStyle, textAlign: 'right' }}>Your Pay</th>
+            </tr>
+          </thead>
+          <tbody>
+            {summary.rows.map(({ line, over, invalid, pay, units }) => {
+              const lineNumber = line.line_number;
+              const inputId = `po-line-units-${lineNumber}`;
+              const full = line.remaining_units <= 0;
+              return (
+                <tr key={lineNumber}>
+                  <td style={cellStyle}>
+                    <label htmlFor={inputId}>
+                      <strong>{lineNumber}</strong> — {line.description || 'No description'}
+                    </label>
+                    <div style={{ fontSize: 11, color: '#64748b' }}>{formatMoney(line.pay_per_unit)}/unit</div>
+                  </td>
+                  <td style={numberCellStyle}>{formatUnits(Math.max(0, line.remaining_units))}</td>
+                  <td style={numberCellStyle}>
+                    <input
+                      id={inputId}
+                      className="form-input"
+                      type="number"
+                      min="0"
+                      step="any"
+                      disabled={full}
+                      placeholder={full ? 'Used up' : ''}
+                      value={lineUnits[lineNumber] ?? ''}
+                      onChange={(e) => onUnitsChange(lineNumber, e.target.value)}
+                      aria-invalid={over || invalid}
+                      style={{ width: 110, textAlign: 'right', borderColor: over || invalid ? '#dc2626' : undefined }}
+                    />
+                    {over && <div style={{ fontSize: 11, color: '#dc2626' }}>Only {formatUnits(line.remaining_units)} left</div>}
+                  </td>
+                  <td style={numberCellStyle}>{units > 0 ? formatMoney(pay) : ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr style={{ fontWeight: 600 }}>
+              <td style={cellStyle}>Total ({summary.filledCount} {summary.filledCount === 1 ? 'line' : 'lines'})</td>
+              <td style={numberCellStyle} />
+              <td style={numberCellStyle}>{formatUnits(summary.totalUnits)}</td>
+              <td style={{ ...numberCellStyle, color: '#16a34a' }}>{formatMoney(summary.totalPay)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
   );
 }
