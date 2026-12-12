@@ -8,6 +8,7 @@ import { getNextEngineerId, findEngineerIdOwner } from '../engineer-id';
 import { sortUsers, nextSort, DEFAULT_USER_SORT } from '../user-sort';
 import SortableHeader from '../components/SortableHeader';
 
+import { getTaxNameError, describeTaxName, getHistoryFieldLabel, getHistoryValueLabel } from '../tax-name';
 function formatPhone(value) {
   const digits = value.replace(/\D/g, '').slice(0, 10);
   if (digits.length <= 3) return digits;
@@ -20,6 +21,7 @@ const emptyUser = {
   holiday_pay_eligible: false, holiday_pay_rate: '', exclude_from_costs: false,
   address: '', city: '', state: '', zip: '', start_date: '', phone: '', carrier: '',
   tax_id: '',
+  company_name: '', tax_name_type: 'person',
   bank_routing: '', bank_account: '', bank_account_type: 'checking',
   bank_routing_2: '', bank_account_2: '', bank_account_type_2: 'checking',
   bank_pct_1: 100, bank_pct_2: 0,
@@ -185,6 +187,8 @@ export default function Engineers() {
       start_date: user.start_date || '',
       phone: user.phone ? formatPhone(user.phone) : '',
       carrier: user.carrier || '',
+      company_name: user.company_name || '',
+      tax_name_type: user.tax_name_type || 'person',
       active: user.active ?? 1,
     });
     setError('');
@@ -240,6 +244,11 @@ export default function Engineers() {
       setError('Enter a password, or tick "Email a welcome message" so they can set their own');
       return;
     }
+    const taxNameError = form.role === 'engineer' ? getTaxNameError(form) : '';
+    if (taxNameError) {
+      setError(taxNameError);
+      return;
+    }
     if (!confirmEngineerIdNotDuplicate()) return;
     setSaving(true);
     setError('');
@@ -267,6 +276,10 @@ export default function Engineers() {
         active: form.active ? 1 : 0,
       };
       if (form.tax_id) body.tax_id = form.tax_id;
+      if (form.role === 'engineer') {
+        body.company_name = form.company_name || '';
+        body.tax_name_type = form.tax_name_type || 'person';
+      }
       // Only include banking info if provided (don't overwrite with empty)
       if (form.bank_routing) body.bank_routing = form.bank_routing;
       if (form.bank_account) body.bank_account = form.bank_account;
@@ -447,6 +460,11 @@ Use the Welcome Email button to try again.`);
                     </td>
                     <td>
                       <strong>{eng.name}</strong>
+                      {eng.company_name && (
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          {eng.company_name}{eng.tax_name_type === 'company' ? ' · 1099 to company' : ''}
+                        </div>
+                      )}
                       {eng.active === 0 && (
                         <span style={{ marginLeft: 6, fontSize: 10, background: '#fee2e2', color: '#991b1b', padding: '1px 5px', borderRadius: 4 }}>
                           Inactive
@@ -595,6 +613,38 @@ Use the Welcome Email button to try again.`);
                 </div>
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 16 }}>
                   <div style={{ fontWeight: 600, marginBottom: 12 }}>Tax Information</div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="company-name">Company Name</label>
+                    <input
+                      id="company-name"
+                      className="form-input"
+                      value={form.company_name}
+                      onChange={(e) => setForm({ ...form, company_name: e.target.value, tax_name_type: e.target.value.trim() ? form.tax_name_type : 'person' })}
+                      placeholder="Leave blank if they work under their own name"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <span className="form-label">1099 Name</span>
+                    <div style={{ display: 'flex', gap: 16 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                        <input type="radio" name="tax-name-type" value="person" checked={form.tax_name_type !== 'company'} onChange={() => setForm({ ...form, tax_name_type: 'person' })} />
+                        Person
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: form.company_name.trim() ? 'pointer' : 'not-allowed', color: form.company_name.trim() ? undefined : '#94a3b8' }}>
+                        <input type="radio" name="tax-name-type" value="company" disabled={!form.company_name.trim()} checked={form.tax_name_type === 'company'} onChange={() => setForm({ ...form, tax_name_type: 'company' })} />
+                        Company
+                      </label>
+                    </div>
+                    {(() => {
+                      const names = describeTaxName(form);
+                      return names.first ? (
+                        <div className="form-hint">
+                          1099 filed as <strong>{names.first}</strong>{names.second ? <> (second line: {names.second})</> : null}.
+                          {' '}Use the name on line 1 of their W-9; it must match the SSN or EIN below.
+                        </div>
+                      ) : null;
+                    })()}
+                  </div>
                   <div className="form-group">
                     <label className="form-label">SSN or EIN</label>
                     {modal === 'edit' && engineers.find(e => e.id === form.id)?.has_tax_id && !form.tax_id && (
@@ -954,9 +1004,9 @@ Use the Welcome Email button to try again.`);
                             {profileHistory.map(h => (
                               <tr key={h.id}>
                                 <td style={{ whiteSpace: 'nowrap' }}>{new Date(h.changed_at + 'Z').toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
-                                <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{h.field_name}</td>
-                                <td style={{ color: h.old_value ? '#64748b' : '#94a3b8' }}>{h.old_value || '(empty)'}</td>
-                                <td style={{ color: h.new_value ? '#1e40af' : '#dc2626', fontWeight: 500 }}>{h.new_value || '(cleared)'}</td>
+                                <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{getHistoryFieldLabel(h.field_name)}</td>
+                                <td style={{ color: h.old_value ? '#64748b' : '#94a3b8' }}>{getHistoryValueLabel(h.field_name, h.old_value) || '(empty)'}</td>
+                                <td style={{ color: h.new_value ? '#1e40af' : '#dc2626', fontWeight: 500 }}>{getHistoryValueLabel(h.field_name, h.new_value) || '(cleared)'}</td>
                                 <td><span style={{ padding: '1px 6px', borderRadius: 3, fontSize: 10, fontWeight: 600, textTransform: 'uppercase', background: h.changed_by === 'admin' ? '#dbeafe' : '#fef3c7', color: h.changed_by === 'admin' ? '#1e40af' : '#92400e' }}>{h.changed_by}</span></td>
                               </tr>
                             ))}

@@ -27,6 +27,8 @@ const { findLateTimesheets } = require('./payroll-late-timesheets');
 const projectAvailability = require('./project-availability');
 const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const { createPoLineSubmissions } = require('./po-line-submissions');
+const taxName = require('./tax-name');
+const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
 const { getCompanyDetails } = require('./company-details');
@@ -633,7 +635,7 @@ app.delete('/api/holidays/:id', auth, adminOnly, (req, res) => {
 
 app.get('/api/users', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, exclude_from_costs, pay_delay_months, address, city, state, zip, start_date, phone, carrier, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
+  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, exclude_from_costs, pay_delay_months, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
   const masked = users.map(u => {
     const decrypted = decryptTaxId(u.tax_id);
     return {
@@ -654,7 +656,7 @@ app.get('/api/users', auth, adminOnly, (req, res) => {
 
 app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, pay_delay_months, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
+  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, pay_delay_months, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
 
   const csvEscape = (val) => {
     if (val == null || val === '') return '';
@@ -665,13 +667,13 @@ app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
     return str;
   };
 
-  const headers = ['Name','Email','Role','Engineer ID','Phone','Carrier','Address','City','State','Zip','Start Date','Active','Holiday Eligible','Holiday Rate','Pay Delay Months','Tax ID','Bank Routing','Bank Account','Account Type','Bank Routing 2','Bank Account 2','Account Type 2','Split 1 %','Split 2 %','Last Login'];
+  const headers = ['Name','Company Name','1099 Name','Email','Role','Engineer ID','Phone','Carrier','Address','City','State','Zip','Start Date','Active','Holiday Eligible','Holiday Rate','Pay Delay Months','Tax ID','Bank Routing','Bank Account','Account Type','Bank Routing 2','Bank Account 2','Account Type 2','Split 1 %','Split 2 %','Last Login'];
   const rows = [headers.join(',')];
 
   for (const u of users) {
     const taxId = decryptTaxId(u.tax_id);
     rows.push([
-      u.name, u.email, u.role, u.engineer_id || '', u.phone || '', u.carrier || '',
+      u.name, u.company_name || '', taxName.getTaxNames(u).tax_name, u.email, u.role, u.engineer_id || '', u.phone || '', u.carrier || '',
       u.address || '', u.city || '', u.state || '', u.zip || '', u.start_date || '',
       u.active === 0 ? 'No' : 'Yes',
       u.holiday_pay_eligible ? 'Yes' : 'No',
@@ -752,6 +754,13 @@ app.post('/api/users', auth, adminOnly, (req, res) => {
           bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2 } = req.body;
   const db = getDb();
   if (!name || !email) return res.status(400).json({ error: 'Name and email are required' });
+  let taxNameFields;
+  try {
+    taxNameFields = taxName.readTaxNameFields(req.body);
+  } catch (err) {
+    if (err instanceof taxName.TaxNameError) return res.status(400).json({ error: err.message });
+    throw err;
+  }
   try {
     // With no password (welcome email path) the account gets a random one nobody knows until they set their own.
     const hash = bcrypt.hashSync(password || crypto.randomBytes(32).toString('hex'), 10);
@@ -770,6 +779,8 @@ app.post('/api/users', auth, adminOnly, (req, res) => {
     if (req.body.exclude_from_costs) {
       db.prepare('UPDATE users SET exclude_from_costs = 1 WHERE id = ?').run(result.lastInsertRowid);
     }
+    db.prepare('UPDATE users SET company_name = ?, tax_name_type = ? WHERE id = ?')
+      .run(taxNameFields.company_name, taxNameFields.tax_name_type, result.lastInsertRowid);
     res.json({ id: result.lastInsertRowid, name, email, role: role || 'engineer' });
   } catch (e) {
     res.status(400).json({ error: 'Email already exists' });
@@ -784,8 +795,20 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
           pay_delay_months, active } = req.body;
   const db = getDb();
 
+  // Company name and 1099 choice change only when the form sends them
+  const sendsTaxName = req.body.company_name !== undefined || req.body.tax_name_type !== undefined;
+  let taxNameFields = null;
+  if (sendsTaxName) {
+    try {
+      taxNameFields = taxName.readTaxNameFields(req.body);
+    } catch (err) {
+      if (err instanceof taxName.TaxNameError) return res.status(400).json({ error: err.message });
+      throw err;
+    }
+  }
+
   // Get current user to preserve banking info and log profile changes
-  const current = db.prepare('SELECT tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
+  const current = db.prepare('SELECT company_name, tax_name_type, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
 
   // Log profile field changes
   const profileFields = { address, city, state, zip, phone, carrier, start_date };
@@ -837,6 +860,11 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   }
   if (req.body.exclude_from_costs !== undefined) {
     db.prepare('UPDATE users SET exclude_from_costs = ? WHERE id = ?').run(req.body.exclude_from_costs ? 1 : 0, req.params.id);
+  }
+  if (taxNameFields) {
+    taxName.logTaxNameChanges(db, req.params.id, 'admin', current, taxNameFields);
+    db.prepare('UPDATE users SET company_name = ?, tax_name_type = ? WHERE id = ?')
+      .run(taxNameFields.company_name, taxNameFields.tax_name_type, req.params.id);
   }
   res.json({ success: true });
 });
@@ -7158,7 +7186,7 @@ app.get('/api/reports/year-end', auth, adminOnly, (req, res) => {
 
   // 1. 1099 Contractor Summary
   const contractors1099 = db.prepare(`
-    SELECT ep.user_id, u.name as engineer_name, u.engineer_id,
+    SELECT ep.user_id, u.name as engineer_name, u.engineer_id, u.company_name, u.tax_name_type, u.tax_id,
            SUM(ep.amount) as total_paid,
            COUNT(*) as payment_count,
            MIN(ep.payment_date) as first_payment,
@@ -7168,7 +7196,7 @@ app.get('/api/reports/year-end', auth, adminOnly, (req, res) => {
     WHERE ep.payment_date >= ? AND ep.payment_date <= ?
     GROUP BY ep.user_id
     ORDER BY total_paid DESC
-  `).all(yearStart, yearEnd);
+  `).all(yearStart, yearEnd).map(withTaxNames);
 
   // 2. Revenue by Customer
   const revenueByCustomer = db.prepare(`
@@ -8061,6 +8089,13 @@ app.delete('/api/payment-adjustments/:id', auth, adminOnly, (req, res) => {
   res.json({ success: true });
 });
 
+// 1099 rows: the name the 1099 is filed under, the other name, and the masked Tax ID (never the full one)
+function withTaxNames(row) {
+  const { tax_id: encryptedTaxId, ...rest } = row;
+  const taxId = decryptTaxId(encryptedTaxId);
+  return { ...rest, ...taxName.getTaxNames({ ...row, name: row.engineer_name }), tax_id_masked: taxId ? maskTaxId(taxId) : '', has_tax_id: Boolean(encryptedTaxId) };
+}
+
 // 1099 Summary - totals per engineer for a tax year
 app.get('/api/engineer-payments/1099-summary', auth, adminOnly, (req, res) => {
   const db = getDb();
@@ -8069,7 +8104,7 @@ app.get('/api/engineer-payments/1099-summary', auth, adminOnly, (req, res) => {
   const startDate = `${taxYear}-01-01`;
   const endDate = `${taxYear}-12-31`;
   const data = db.prepare(`
-    SELECT u.id as user_id, u.name as engineer_name, u.engineer_id, u.email,
+    SELECT u.id as user_id, u.name as engineer_name, u.engineer_id, u.email, u.company_name, u.tax_name_type, u.tax_id,
            COALESCE(SUM(ep.amount), 0) as total_paid,
            COUNT(ep.id) as payment_count,
            MIN(ep.payment_date) as first_payment,
@@ -8084,7 +8119,7 @@ app.get('/api/engineer-payments/1099-summary', auth, adminOnly, (req, res) => {
     HAVING total_paid > 0
     ORDER BY u.name
   `).all(startDate, endDate, endDate, startDate);
-  res.json(data);
+  res.json(data.map(withTaxNames));
 });
 
 // Payment verification letter data
@@ -8839,16 +8874,7 @@ app.post('/api/restore', auth, adminOnly, (req, res) => {
       if (backup.data.users) {
         for (const u of backup.data.users) {
           if (u.id === currentUserId) continue;
-          db.prepare(`INSERT INTO users (id, name, email, password, role, engineer_id, holiday_pay_eligible, holiday_pay_rate,
-            bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2,
-            pay_delay_months, address, city, state, zip, start_date, phone, tax_id, last_login, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-            u.id, u.name, u.email, u.password, u.role, u.engineer_id, u.holiday_pay_eligible || 0, u.holiday_pay_rate || 0,
-            u.bank_routing || null, u.bank_account || null, u.bank_account_type || 'checking',
-            u.bank_routing_2 || null, u.bank_account_2 || null, u.bank_account_type_2 || 'checking',
-            u.bank_pct_1 ?? 100, u.bank_pct_2 ?? 0,
-            u.pay_delay_months || 0, u.address || null, u.city || null, u.state || null, u.zip || null, u.start_date || null, u.phone || null, u.tax_id || null, u.last_login || null, u.created_at
-          );
+          restoreUser(db, u);
         }
       }
 

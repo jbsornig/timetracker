@@ -7,6 +7,7 @@ import PastDueStatements from '../components/PastDueStatements';
 import { getLocalToday } from '../local-date';
 import LateTimesheetsPanel from '../components/LateTimesheetsPanel';
 import { addIncludedLateRows, toggleLateTimesheet } from '../late-timesheets';
+import TaxNameCell from '../components/TaxNameCell';
 
 // "Nov 1 – Nov 30" for hours carried forward from before the pay period
 function formatCarryRange(start, end) {
@@ -2574,7 +2575,7 @@ export default function Reports() {
                 <table style={{ fontSize: 12 }}>
                   <thead>
                     <tr>
-                      <th>Engineer</th>
+                      <th>1099 Name</th>
                       <th>Engineer ID</th>
                       <th>Total Paid</th>
                       <th>Payment Count</th>
@@ -2586,7 +2587,7 @@ export default function Reports() {
                   <tbody>
                     {summary1099.map(row => (
                       <tr key={row.user_id}>
-                        <td style={{ fontWeight: 600 }}>{row.engineer_name}</td>
+                        <td><TaxNameCell row={row} /></td>
                         <td style={{ fontFamily: 'DM Mono, monospace' }}>{row.engineer_id || '—'}</td>
                         <td style={{ fontFamily: 'DM Mono, monospace', fontWeight: 600 }}>{formatCurrency(row.total_paid)}</td>
                         <td>{row.payment_count}</td>
@@ -3253,7 +3254,7 @@ export default function Reports() {
                       <table style={{ fontSize: 13 }}>
                         <thead>
                           <tr>
-                            <SortHeader section="1099" field="engineer_name">Contractor</SortHeader>
+                            <SortHeader section="1099" field="tax_name">1099 Name</SortHeader>
                             <th>ID</th>
                             <SortHeader section="1099" field="total_paid" style={{ textAlign: 'right' }}>Total Paid</SortHeader>
                             <SortHeader section="1099" field="payment_count" style={{ textAlign: 'center' }}>Payments</SortHeader>
@@ -3265,7 +3266,7 @@ export default function Reports() {
                         <tbody>
                           {sortYearEndData(yearEndData.contractors1099, '1099').map(c => (
                             <tr key={c.user_id}>
-                              <td><strong>{c.engineer_name}</strong></td>
+                              <td><TaxNameCell row={c} /></td>
                               <td style={{ fontFamily: 'DM Mono, monospace', fontSize: 12 }}>{c.engineer_id || '—'}</td>
                               <td style={{ textAlign: 'right', fontFamily: 'DM Mono, monospace', fontWeight: 600 }}>{formatCurrency(c.total_paid)}</td>
                               <td style={{ textAlign: 'center' }}>{c.payment_count}</td>

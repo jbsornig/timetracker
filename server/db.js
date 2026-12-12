@@ -932,6 +932,7 @@ function initSchema() {
   vendorBillPayments.createTables(db);
   invoiceCopyEmail.addColumns(db);
   projectAvailability.addColumn(db);
+  require('./tax-name').addColumns(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_po_lines (
