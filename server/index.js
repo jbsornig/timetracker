@@ -29,6 +29,7 @@ const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const { createPoLineSubmissions } = require('./po-line-submissions');
 const poCharges = require('./po-charges');
 const invoiceRecipients = require('./invoice-recipients');
+const { restoreProjects } = require('./project-restore');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -8893,20 +8894,7 @@ app.post('/api/restore', auth, adminOnly, (req, res) => {
 
       // Restore projects
       if (backup.data.projects) {
-        for (const p of backup.data.projects) {
-          db.prepare('INSERT INTO projects (id, customer_id, contact_id, name, description, po_number, po_amount, location, status, include_timesheets, project_type, total_cost, requires_daily_logs, billing_method, monthly_engineer_pay, monthly_invoice_amount, internal, edi_uom, edi_plant_code, edi_po_quantity, edi_unit_price, overtime_type, invoice_consolidate, unit_price, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-            p.id, p.customer_id, p.contact_id, p.name, p.description, p.po_number, p.po_amount, p.location, p.status, p.include_timesheets ?? 1, p.project_type || 'hourly', p.total_cost || 0, p.requires_daily_logs || 0, p.billing_method || null, p.monthly_engineer_pay || null, p.monthly_invoice_amount || null, p.internal || 0, p.edi_uom || null, p.edi_plant_code || null, p.edi_po_quantity || null, p.edi_unit_price || null, p.overtime_type || 'none', p.invoice_consolidate || 0, p.unit_price || 0, p.created_at
-          );
-          if (p.box_count !== undefined && p.box_count !== null) {
-            db.prepare('UPDATE projects SET box_count = ? WHERE id = ?').run(p.box_count, p.id);
-          }
-          if (p.hours_plan) {
-            db.prepare('UPDATE projects SET hours_plan = ? WHERE id = ?').run(p.hours_plan, p.id);
-          }
-          if (p.invoice_cc_emails) {
-            db.prepare('UPDATE projects SET invoice_cc_emails = ? WHERE id = ?').run(p.invoice_cc_emails, p.id);
-          }
-        }
+        restoreProjects(db, backup.data.projects);
       }
 
       // Restore users (except current admin) - preserve original passwords
