@@ -6,8 +6,9 @@ import HoursBudgetModal from '../components/HoursBudgetModal';
 import { matchesProjectSearch } from '../project-search';
 import { getStartsLabel } from '../project-availability';
 import { getLocalToday } from '../local-date';
+import { getEmailListError } from '../invoice-recipients';
 
-const emptyProject = { customer_id: '', contact_id: '', name: '', description: '', po_number: '', po_amount: '', location: '', status: 'active', include_timesheets: true, show_invoice_period: true, project_type: 'hourly', total_cost: '', requires_daily_logs: true, billing_method: 'percentage', monthly_engineer_pay: '', monthly_invoice_amount: '', internal: false, edi_uom: '', edi_plant_code: '', edi_po_quantity: '', edi_unit_price: '', overtime_type: 'none', invoice_consolidate: false, unit_price: '', box_count: '', available_from: '' };
+const emptyProject = { customer_id: '', contact_id: '', name: '', description: '', po_number: '', po_amount: '', location: '', status: 'active', include_timesheets: true, show_invoice_period: true, project_type: 'hourly', total_cost: '', requires_daily_logs: true, billing_method: 'percentage', monthly_engineer_pay: '', monthly_invoice_amount: '', internal: false, edi_uom: '', edi_plant_code: '', edi_po_quantity: '', edi_unit_price: '', overtime_type: 'none', invoice_consolidate: false, unit_price: '', box_count: '', available_from: '', invoice_cc_emails: '' };
 
 const NO_ENGINEER_FILTER = 'none';
 
@@ -162,6 +163,7 @@ export default function Projects() {
       invoice_consolidate: project.invoice_consolidate === 1,
       box_count: project.box_count ?? '',
       available_from: project.available_from || '',
+      invoice_cc_emails: project.invoice_cc_emails || '',
     });
     setError('');
     if (project.customer_id) {
@@ -309,6 +311,11 @@ export default function Projects() {
     if (e) e.preventDefault();
     if (!form.name.trim() || !form.customer_id) {
       setError('Customer and project name are required');
+      return;
+    }
+    const ccError = getEmailListError(form.invoice_cc_emails);
+    if (ccError) {
+      setError(`Also send invoices to: ${ccError}`);
       return;
     }
     setSaving(true);
@@ -796,6 +803,17 @@ export default function Projects() {
                 ))}
               </select>
               <div className="form-hint">The main person from the customer for this project (appears on invoices)</div>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="invoice-cc-emails">Also Send Invoices To</label>
+              <input
+                id="invoice-cc-emails"
+                className="form-input"
+                value={form.invoice_cc_emails}
+                onChange={(e) => setForm({ ...form, invoice_cc_emails: e.target.value })}
+                placeholder="name@customer.com, another@customer.com"
+              />
+              <div className="form-hint">Copied on every invoice emailed for this PO, along with the AP email and the contact. Separate several with commas.</div>
             </div>
             <div className="form-group">
               <label className="form-label">Project Name *</label>

@@ -9,7 +9,7 @@ const { normalizeInvoiceLayout, renderClassicInvoicePageHtml } = require('./clas
 
 const INVOICE_EMAIL_QUERY = `
 SELECT i.*, p.name as project_name, p.description as project_description, p.po_number, p.location,
-       p.include_timesheets, p.show_invoice_period, p.project_type, p.unit_price,
+       p.include_timesheets, p.show_invoice_period, p.project_type, p.unit_price, p.invoice_cc_emails,
        c.name as customer_name, c.address as customer_address, c.supplier_number, c.payment_terms,
        c.ap_email, c.email as customer_email, c.currency_symbol, c.send_invoice_to_self, c.invoice_layout,
        cc.name as contact_name, cc.email as contact_email

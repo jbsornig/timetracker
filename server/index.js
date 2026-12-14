@@ -28,6 +28,7 @@ const projectAvailability = require('./project-availability');
 const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const { createPoLineSubmissions } = require('./po-line-submissions');
 const poCharges = require('./po-charges');
+const invoiceRecipients = require('./invoice-recipients');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -1544,11 +1545,16 @@ app.post('/api/projects', auth, adminOnly, (req, res) => {
   const db = getDb();
   let boxCount;
   let availableFrom;
+  let invoiceCcEmails;
   try {
     boxCount = normalizeBoxCount(req.body.box_count);
     availableFrom = projectAvailability.normalizeAvailableFrom(req.body.available_from);
+    invoiceCcEmails = req.body.invoice_cc_emails === undefined
+      ? null
+      : invoiceRecipients.normalizeEmailList(req.body.invoice_cc_emails, 'Also send invoices to');
   } catch (error) {
-    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError) {
+    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError
+      || error instanceof invoiceRecipients.InvoiceRecipientsError) {
       return res.status(400).json({ error: error.message });
     }
     throw error;
@@ -1569,6 +1575,9 @@ app.post('/api/projects', auth, adminOnly, (req, res) => {
   if (availableFrom !== null) {
     db.prepare('UPDATE projects SET available_from = ? WHERE id = ?').run(availableFrom, result.lastInsertRowid);
   }
+  if (invoiceCcEmails) {
+    db.prepare('UPDATE projects SET invoice_cc_emails = ? WHERE id = ?').run(invoiceCcEmails, result.lastInsertRowid);
+  }
   res.json({ id: result.lastInsertRowid, ...req.body });
 });
 
@@ -1577,11 +1586,16 @@ app.put('/api/projects/:id', auth, adminOnly, (req, res) => {
   const db = getDb();
   let boxCount;
   let availableFrom;
+  let invoiceCcEmails;
   try {
     boxCount = normalizeBoxCount(req.body.box_count);
     availableFrom = projectAvailability.normalizeAvailableFrom(req.body.available_from);
+    invoiceCcEmails = req.body.invoice_cc_emails === undefined
+      ? null
+      : invoiceRecipients.normalizeEmailList(req.body.invoice_cc_emails, 'Also send invoices to');
   } catch (error) {
-    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError) {
+    if (error instanceof BoxCountError || error instanceof projectAvailability.AvailabilityError
+      || error instanceof invoiceRecipients.InvoiceRecipientsError) {
       return res.status(400).json({ error: error.message });
     }
     throw error;
@@ -1620,6 +1634,9 @@ app.put('/api/projects/:id', auth, adminOnly, (req, res) => {
   }
   if (req.body.available_from !== undefined) {
     db.prepare('UPDATE projects SET available_from = ? WHERE id = ?').run(availableFrom, req.params.id);
+  }
+  if (invoiceCcEmails !== null) {
+    db.prepare('UPDATE projects SET invoice_cc_emails = ? WHERE id = ?').run(invoiceCcEmails, req.params.id);
   }
   res.json({ success: true });
 });
@@ -4445,6 +4462,20 @@ app.put('/api/invoices/:id', auth, adminOnly, lockClosedYear.invoiceAmounts, (re
 });
 
 // Email an invoice with PDF attachment
+// Who the Email button will send this invoice to, shown before sending
+app.get('/api/invoices/:id/email-recipients', auth, adminOnly, (req, res) => {
+  const db = getDb();
+  const invoice = invoicePdf.getInvoiceForEmail(db, req.params.id);
+  if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
+  try {
+    const { to, cc, missingApEmail, projectCc } = invoiceRecipients.buildInvoiceRecipients(invoice, loadSettings(db));
+    res.json({ to, cc, missing_ap_email: missingApEmail, project_cc: projectCc });
+  } catch (error) {
+    if (error instanceof invoiceRecipients.InvoiceRecipientsError) return res.status(400).json({ error: error.message });
+    throw error;
+  }
+});
+
 app.post('/api/invoices/:id/email', auth, adminOnly, async (req, res) => {
   const db = getDb();
 
@@ -4464,21 +4495,14 @@ app.post('/api/invoices/:id/email', auth, adminOnly, async (req, res) => {
     return res.status(400).json({ error: 'Email not configured. Set up SMTP in Settings.' });
   }
 
-  const missingApEmail = !invoice.ap_email;
-  let recipientEmail = invoice.ap_email || invoice.contact_email;
-
-  if (!recipientEmail) {
-    if (invoice.send_invoice_to_self && settings.admin_notification_email) {
-      recipientEmail = settings.admin_notification_email;
-    } else {
-      return res.status(400).json({ error: 'No AP email or contact email set for this customer. Enable "Send invoice to me" in Customer setup, or add an email.' });
-    }
+  let recipients;
+  try {
+    recipients = invoiceRecipients.buildInvoiceRecipients(invoice, settings, (req.body || {}).extra_cc);
+  } catch (error) {
+    if (error instanceof invoiceRecipients.InvoiceRecipientsError) return res.status(400).json({ error: error.message });
+    throw error;
   }
-
-  // Build CC list
-  const ccList = [];
-  if (invoice.contact_email && invoice.contact_email !== recipientEmail) ccList.push(invoice.contact_email);
-  if (settings.admin_notification_email && settings.admin_notification_email !== recipientEmail) ccList.push(settings.admin_notification_email);
+  const { to: recipientEmail, cc: ccList, missingApEmail } = recipients;
 
   const { html: pdfHtml, dueDateStr, formatCurrency, filename: pdfFilename } = invoicePdf.buildInvoicePdf(db, invoice, settings);
 
@@ -8878,6 +8902,9 @@ app.post('/api/restore', auth, adminOnly, (req, res) => {
           }
           if (p.hours_plan) {
             db.prepare('UPDATE projects SET hours_plan = ? WHERE id = ?').run(p.hours_plan, p.id);
+          }
+          if (p.invoice_cc_emails) {
+            db.prepare('UPDATE projects SET invoice_cc_emails = ? WHERE id = ?').run(p.invoice_cc_emails, p.id);
           }
         }
       }
