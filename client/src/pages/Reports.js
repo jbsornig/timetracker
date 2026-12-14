@@ -8,6 +8,7 @@ import { getLocalToday } from '../local-date';
 import LateTimesheetsPanel from '../components/LateTimesheetsPanel';
 import { addIncludedLateRows, toggleLateTimesheet } from '../late-timesheets';
 import TaxNameCell from '../components/TaxNameCell';
+import PoChargesSection from '../components/PoChargesSection';
 
 // "Nov 1 – Nov 30" for hours carried forward from before the pay period
 function formatCarryRange(start, end) {
@@ -4150,6 +4151,8 @@ export default function Reports() {
                   </div>
                 </div>
               )}
+
+              <PoChargesSection projectId={poHistoryData.project.id} engineerId={poHistoryEngineerId} />
 
               <h4 style={{ marginBottom: 8, fontSize: 14 }}>Invoices ({poHistoryData.invoices.length})</h4>
               {poHistoryData.invoices.length === 0 ? (

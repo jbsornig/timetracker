@@ -27,6 +27,7 @@ const { findLateTimesheets } = require('./payroll-late-timesheets');
 const projectAvailability = require('./project-availability');
 const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const { createPoLineSubmissions } = require('./po-line-submissions');
+const poCharges = require('./po-charges');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -6906,6 +6907,17 @@ app.get('/api/reports/po-history', auth, adminOnly, (req, res) => {
     payments,
     engineers,
   });
+});
+
+// Every individual charge against one PO: days worked, or submissions for fixed-price / piece-rate
+app.get('/api/reports/po-charges', auth, adminOnly, (req, res) => {
+  try {
+    res.json(poCharges.getPoCharges(getDb(), poCharges.readChargeFilters(req.query)));
+  } catch (error) {
+    if (error instanceof poCharges.PoChargesError) return res.status(400).json({ error: error.message });
+    console.error('PO charges report failed:', error);
+    res.status(500).json({ error: 'Could not load the PO charges.' });
+  }
 });
 
 const STATEMENT_ERRORS = {
