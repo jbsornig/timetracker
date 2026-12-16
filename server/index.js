@@ -30,6 +30,7 @@ const { createPoLineSubmissions } = require('./po-line-submissions');
 const poCharges = require('./po-charges');
 const invoiceRecipients = require('./invoice-recipients');
 const { restoreProjects } = require('./project-restore');
+const { checkEntriesBudget } = require('./entries-budget');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -2448,13 +2449,22 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
 
   // Check PO budget
   const budget = getProjectBudgetStatus(db, ts.project_id, ts.id);
-  if (budget && epRecord && epRecord.bill_rate > 0) {
-    const thisCost = thisTimesheetHours * epRecord.bill_rate;
-    if (thisCost > budget.remaining + 0.01) {
-      const maxHours = Math.floor((budget.remaining / epRecord.bill_rate) * 100) / 100;
-      hoursWarning = `Warning: These hours ($${thisCost.toFixed(2)}) exceed the remaining PO budget of $${budget.remaining.toFixed(2)}. Max hours available: ${maxHours}.`;
-    }
+  const savedHours = db.prepare('SELECT COALESCE(SUM(hours), 0) as total FROM timesheet_entries WHERE timesheet_id = ? AND invoice_id IS NULL').get(ts.id).total;
+  const budgetCheck = checkEntriesBudget({
+    budget,
+    billRate: epRecord?.bill_rate,
+    newHours: thisTimesheetHours,
+    savedHours,
+    isAdmin: req.user.role === 'admin',
+  });
+  if (budgetCheck.error) {
+    return res.status(400).json({
+      error: budgetCheck.error,
+      max_hours: budgetCheck.max_hours,
+      remaining_budget: budgetCheck.remaining_budget,
+    });
   }
+  if (budgetCheck.warning) hoursWarning = budgetCheck.warning;
 
   const update = db.prepare('UPDATE timesheet_entries SET start_time=?, end_time=?, hours=?, description=?, shift=?, lunch_break=? WHERE id=? AND timesheet_id=?');
   const txn = db.transaction(() => {
