@@ -7,6 +7,8 @@ class AvailabilityError extends Error {}
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const dateFormatter = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const longDateFormatter = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const easternDayFormatter = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'America/New_York' });
 
 function normalizeAvailableFrom(value) {
   if (value === undefined || value === null || String(value).trim() === '') return null;
@@ -39,6 +41,18 @@ function getEntriesBlockedMessage(availableFrom, entries) {
     `Clear the hours on ${blockedDays.join(', ')}.`;
 }
 
+// Start date for the engineer assignment email: the Available from day if it's still ahead,
+// otherwise the engineer can start right away.
+function describeStartDate(availableFrom, today) {
+  if (!availableFrom || availableFrom <= today) return 'Immediately';
+  return longDateFormatter.format(toUtcDate(availableFrom));
+}
+
+// Today's calendar day (YYYY-MM-DD) in the Eastern US, matching the rest of the server
+function getTodayEastern(now = new Date()) {
+  return easternDayFormatter.format(now);
+}
+
 function addColumn(db) {
   const columns = db.prepare('PRAGMA table_info(projects)').all();
   if (!columns.some((column) => column.name === 'available_from')) {
@@ -59,4 +73,5 @@ function isRealDate(year, month, day) {
 module.exports = {
   normalizeAvailableFrom, AvailabilityError, formatAvailableFrom,
   getPeriodBlockedMessage, getEntriesBlockedMessage, addColumn,
+  describeStartDate, getTodayEastern,
 };

@@ -4,6 +4,7 @@ const Database = require('better-sqlite3');
 const {
   normalizeAvailableFrom, AvailabilityError, formatAvailableFrom,
   getPeriodBlockedMessage, getEntriesBlockedMessage, addColumn,
+  describeStartDate, getTodayEastern,
 } = require('./project-availability');
 
 test('normalizeAvailableFrom: blank means no restriction', () => {
@@ -61,4 +62,24 @@ test('addColumn: adds available_from once, existing projects stay unrestricted',
   addColumn(db);
   addColumn(db);
   assert.strictEqual(db.prepare('SELECT available_from FROM projects').get().available_from, null);
+});
+
+test('describeStartDate: a future start date is spelled out in full', () => {
+  assert.strictEqual(describeStartDate('2027-01-05', '2026-12-16'), 'January 5, 2027');
+});
+
+test('describeStartDate: no start date means Immediately', () => {
+  assert.strictEqual(describeStartDate(null, '2026-12-16'), 'Immediately');
+  assert.strictEqual(describeStartDate('', '2026-12-16'), 'Immediately');
+});
+
+test('describeStartDate: a start date of today or earlier means Immediately', () => {
+  assert.strictEqual(describeStartDate('2026-12-16', '2026-12-16'), 'Immediately');
+  assert.strictEqual(describeStartDate('2026-11-01', '2026-12-16'), 'Immediately');
+});
+
+test('getTodayEastern: returns the Eastern calendar day as YYYY-MM-DD', () => {
+  // 03:00 UTC on Dec 17 is still Dec 16 in the Eastern US
+  assert.strictEqual(getTodayEastern(new Date('2026-12-17T03:00:00Z')), '2026-12-16');
+  assert.strictEqual(getTodayEastern(new Date('2026-12-17T06:00:00Z')), '2026-12-17');
 });

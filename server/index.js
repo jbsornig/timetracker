@@ -1890,6 +1890,10 @@ app.post('/api/projects/:id/notify-engineer', auth, adminOnly, async (req, res) 
           <td style="padding: 10px 14px; border: 1px solid #e2e8f0; font-weight: 600;">PO Number</td>
           <td style="padding: 10px 14px; border: 1px solid #e2e8f0;">${project.po_number || 'N/A'}</td>
         </tr>
+        <tr>
+          <td style="padding: 10px 14px; border: 1px solid #e2e8f0; font-weight: 600;">Start Date</td>
+          <td style="padding: 10px 14px; border: 1px solid #e2e8f0;">${projectAvailability.describeStartDate(project.available_from, projectAvailability.getTodayEastern())}</td>
+        </tr>
         ${project.location ? `<tr><td style="padding: 10px 14px; border: 1px solid #e2e8f0; font-weight: 600;">Location</td><td style="padding: 10px 14px; border: 1px solid #e2e8f0;">${project.location}</td></tr>` : ''}
         <tr style="background: #f8fafc;">
           <td style="padding: 10px 14px; border: 1px solid #e2e8f0; font-weight: 600;">Type</td>
