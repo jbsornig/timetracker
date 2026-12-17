@@ -7,6 +7,8 @@ import { getLineUnitsError, buildPoLinesRequest, getWholeMonth } from '../po-lin
 import { canSubmitAsOwner, getProxySubmittableDrafts, submitDrafts } from '../proxy-submit';
 import { getLocalToday, toLocalDateStr } from '../local-date';
 import { getStartsLabel, formatAvailableFrom } from '../project-availability';
+import { canReturnToEngineer, getReturnConfirmMessage, formatReturnedNote } from '../timesheet-return';
+
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -1092,6 +1094,22 @@ export default function Timesheets() {
     }
   };
 
+  const handleReturnToEngineer = async (timesheet) => {
+    if (!window.confirm(getReturnConfirmMessage(timesheet.engineer_name))) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/timesheets/${timesheet.id}/return`, { method: 'PUT' });
+      if (selectedTimesheet && selectedTimesheet.id === timesheet.id) {
+        setSelectedTimesheet(await apiFetch(`/timesheets/${timesheet.id}`));
+      }
+      await loadTimesheets();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleRejectFromList = async (id) => {
     if (!window.confirm('Reject this timesheet and return to draft?')) return;
     try {
@@ -1246,6 +1264,11 @@ export default function Timesheets() {
                 </button>
               </>
             )}
+            {canReturnToEngineer(ts, isAdmin) && (
+              <button className="btn btn-secondary" onClick={() => handleReturnToEngineer(ts)} disabled={saving}>
+                Return to Engineer
+              </button>
+            )}
           </div>
           <div className="timesheet-mobile" style={{ display: 'flex', gap: 8, width: '100%', flexWrap: 'wrap' }}>
             <button className="btn btn-secondary" onClick={handleBackToList} style={{ flex: '1 1 45%' }}>← Back</button>
@@ -1274,6 +1297,11 @@ export default function Timesheets() {
                   Approve
                 </button>
               </>
+            )}
+            {canReturnToEngineer(ts, isAdmin) && (
+              <button className="btn btn-secondary" onClick={() => handleReturnToEngineer(ts)} disabled={saving} style={{ flex: '1 1 45%' }}>
+                Return to Engineer
+              </button>
             )}
           </div>
         </div>
@@ -1306,6 +1334,9 @@ export default function Timesheets() {
             <div>
               <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Status</div>
               <span className={`badge badge-${ts.status}`}>{ts.status}</span>
+              {ts.returned_at && (
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>{formatReturnedNote(ts.returned_at)}</div>
+              )}
             </div>
           </div>
         </div>
@@ -2014,6 +2045,11 @@ export default function Timesheets() {
                                 </button>
                               </>
                             )}
+                            {canReturnToEngineer(ts, isAdmin) && (
+                              <button className="btn btn-secondary btn-sm" onClick={() => handleReturnToEngineer(ts)} style={{ marginRight: 4 }}>
+                                Return to Engineer
+                              </button>
+                            )}
                           </>
                         )}
                         {isFixedPrice && ts.status === 'draft' && canSubmitAsOwner(ts, { isAdmin, actingAs }) && (
@@ -2236,6 +2272,14 @@ export default function Timesheets() {
                             Reject
                           </button>
                         </>
+                      )}
+                      {canReturnToEngineer(ts, isAdmin) && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={(e) => { e.stopPropagation(); handleReturnToEngineer(ts); }}
+                        >
+                          Return to Engineer
+                        </button>
                       )}
                       {(isAdmin || ts.status === 'draft') && (
                         <button

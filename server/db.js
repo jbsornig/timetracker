@@ -934,6 +934,7 @@ function initSchema() {
   projectAvailability.addColumn(db);
   require('./invoice-recipients').addColumn(db);
   require('./tax-name').addColumns(db);
+  require('./timesheet-return').addColumns(db);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS customer_po_lines (

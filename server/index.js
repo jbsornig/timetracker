@@ -31,6 +31,7 @@ const poCharges = require('./po-charges');
 const invoiceRecipients = require('./invoice-recipients');
 const { restoreProjects } = require('./project-restore');
 const { checkEntriesBudget } = require('./entries-budget');
+const timesheetReturn = require('./timesheet-return');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -1961,6 +1962,7 @@ app.get('/api/timesheets', auth, (req, res) => {
            c.name as customer_name, p.po_number, p.project_type, p.requires_daily_logs, p.overtime_type,
            p.unit_price,
            COALESCE(SUM(te.hours), 0) as total_hours,
+           MAX(te.invoice_id IS NOT NULL) as has_invoiced_days,
            ep.pay_rate, ep.total_payment
     FROM timesheets ts
     JOIN users u ON u.id = ts.user_id
@@ -2609,8 +2611,23 @@ app.put('/api/timesheets/:id/approve', auth, adminOnly, lockClosedYear.timesheet
 
 app.put('/api/timesheets/:id/reject', auth, adminOnly, lockClosedYear.timesheet, (req, res) => {
   const db = getDb();
+  const ts = db.prepare('SELECT status FROM timesheets WHERE id = ?').get(req.params.id);
+  if (!ts) return res.status(404).json({ error: 'Not found' });
+  // Approved timesheets go back through Return to Engineer, which checks invoices and payroll
+  if (ts.status === 'approved') return res.status(400).json({ error: 'This timesheet is approved. Use Return to Engineer instead.' });
   db.prepare("UPDATE timesheets SET status='draft' WHERE id=?").run(req.params.id);
   res.json({ success: true });
+});
+
+app.put('/api/timesheets/:id/return', auth, adminOnly, lockClosedYear.timesheet, (req, res) => {
+  try {
+    timesheetReturn.returnTimesheet(getDb(), req.params.id, req.user.id);
+    res.json({ success: true });
+  } catch (err) {
+    if (err instanceof timesheetReturn.ReturnError) return res.status(400).json({ error: err.message });
+    console.error('Failed to return timesheet:', err);
+    res.status(500).json({ error: 'Failed to return the timesheet' });
+  }
 });
 
 app.delete('/api/timesheets/:id', auth, lockClosedYear.timesheet, (req, res) => {
