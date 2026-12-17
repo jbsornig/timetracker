@@ -7,6 +7,7 @@ import RecipientBlock from '../components/RecipientBlock';
 import InvoiceCopyEmailModal from '../components/InvoiceCopyEmailModal';
 import InvoiceEmailModal from '../components/InvoiceEmailModal';
 import ClassicInvoice from '../components/ClassicInvoice';
+import ReadyInvoiceDetailModal from '../components/ReadyInvoiceDetailModal';
 import { getLocalToday } from '../local-date';
 
 // Piece-rate rows (including PO lines) bill a unit count at a unit price
@@ -487,6 +488,7 @@ export default function Invoices() {
   const [findingProjects, setFindingProjects] = useState(false);
   const [generatingBatch, setGeneratingBatch] = useState(false);
   const [showBatchGenerator, setShowBatchGenerator] = useState(false);
+  const [readyDetailProject, setReadyDetailProject] = useState(null);
 
   // Batch payment state
   const [showBatchPayment, setShowBatchPayment] = useState(false);
@@ -1409,7 +1411,13 @@ export default function Invoices() {
                             />
                           </td>
                           <td title={proj.engineers?.join(', ')}>
-                            <strong style={{ fontSize: 12 }}>{proj.project_name}</strong>
+                            <strong
+                              style={{ fontSize: 12, cursor: 'pointer', color: 'var(--primary)', textDecoration: 'underline' }}
+                              onClick={() => setReadyDetailProject(proj)}
+                              title="See what this invoice would bill"
+                            >
+                              {proj.project_name}
+                            </strong>
                             {proj.po_number && <span style={{ fontSize: 10, color: '#94a3b8', marginLeft: 6 }}>PO: {proj.po_number}</span>}
                             {proj.existing_invoice && (
                               <div style={{ fontSize: 10, color: '#1d4ed8', marginTop: 2 }}>
@@ -1486,6 +1494,15 @@ export default function Invoices() {
           </div>
         )}
       </div>
+
+      {readyDetailProject && (
+        <ReadyInvoiceDetailModal
+          project={readyDetailProject}
+          periodStart={batchPeriod.start}
+          periodEnd={batchPeriod.end}
+          onClose={() => setReadyDetailProject(null)}
+        />
+      )}
 
       {/* Batch Payment */}
       <div className="card no-print" style={{ marginBottom: 16 }}>

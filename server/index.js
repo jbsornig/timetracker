@@ -32,6 +32,8 @@ const invoiceRecipients = require('./invoice-recipients');
 const { restoreProjects } = require('./project-restore');
 const { checkEntriesBudget } = require('./entries-budget');
 const timesheetReturn = require('./timesheet-return');
+const { roundPayToCents, roundPayRows } = require('./pay-rounding');
+const invoiceReadyDetail = require('./invoice-ready-detail');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -2921,6 +2923,22 @@ app.get('/api/invoices/find-ready', auth, adminOnly, (req, res) => {
   res.json(filtered);
 });
 
+// What one project in the batch invoice generator would bill, timesheet by timesheet
+app.get('/api/invoices/find-ready/:projectId', auth, adminOnly, (req, res) => {
+  const { period_start, period_end } = req.query;
+  if (!period_start || !period_end) {
+    return res.status(400).json({ error: 'period_start and period_end are required' });
+  }
+  try {
+    const detail = invoiceReadyDetail.getReadyDetail(getDb(), req.params.projectId, period_start, period_end);
+    if (!detail) return res.status(404).json({ error: 'Project not found' });
+    res.json(detail);
+  } catch (error) {
+    console.error('Ready invoice detail failed:', error);
+    res.status(500).json({ error: 'Could not load what this invoice would bill.' });
+  }
+});
+
 app.get('/api/invoices/:id', auth, adminOnly, (req, res) => {
   try {
   const db = getDb();
@@ -5289,7 +5307,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       grouped[key].total_pay += (regularHrs * payRate) + (otHrs * otPayRate);
       grouped[key].total_billed += (regularHrs * billRate) + (otHrs * otBillRate);
     }
-    return Object.values(grouped);
+    return roundPayRows(Object.values(grouped));
   }
 
   // Fixed monthly query function
@@ -5298,7 +5316,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
     const paidFilter = includePaid ? 'AND ts.paid_date IS NOT NULL' : 'AND ts.paid_date IS NULL';
-    return db.prepare(`
+    return roundPayRows(db.prepare(`
       SELECT u.id as user_id, u.name as engineer_name, u.engineer_id,
              u.holiday_pay_eligible, u.holiday_pay_rate, u.pay_delay_months,
              SUM(te.hours) as total_hours,
@@ -5317,7 +5335,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
         AND te.entry_date BETWEEN ? AND ? ${idFilter}
       GROUP BY u.id, p.id
       ORDER BY u.name, p.name
-    `).all(start, end);
+    `).all(start, end));
   }
 
   // Fixed price query function
@@ -5326,7 +5344,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
     const paidFilter = includePaid ? 'AND ts.paid_date IS NOT NULL' : 'AND ts.paid_date IS NULL';
-    return db.prepare(`
+    return roundPayRows(db.prepare(`
       SELECT u.id as user_id, u.name as engineer_name, u.engineer_id,
              u.holiday_pay_eligible, u.holiday_pay_rate, u.pay_delay_months,
              0 as total_hours,
@@ -5352,7 +5370,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       WHERE ts.status = 'approved' ${paidFilter} AND p.project_type = 'fixed_price'
         AND ts.week_ending BETWEEN ? AND ? ${idFilter}
       ORDER BY u.name, p.name
-    `).all(start, end);
+    `).all(start, end));
   }
 
   function pieceRateQuery(start, end, userIds, excludeIds, includePaid) {
@@ -5360,7 +5378,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
     const paidFilter = includePaid ? 'AND ts.paid_date IS NOT NULL' : 'AND ts.paid_date IS NULL';
-    return db.prepare(`
+    return roundPayRows(db.prepare(`
       SELECT u.id as user_id, u.name as engineer_name, u.engineer_id,
              u.holiday_pay_eligible, u.holiday_pay_rate, u.pay_delay_months,
              0 as total_hours,
@@ -5378,7 +5396,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       WHERE ts.status = 'approved' ${paidFilter} AND p.project_type = 'piece_rate'
         AND ts.week_ending BETWEEN ? AND ? ${idFilter}
       ORDER BY u.name, p.name
-    `).all(start, end);
+    `).all(start, end));
   }
 
   const hourlyData = getPayrollData(hourlyQuery, period_start, period_end);
@@ -5435,7 +5453,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   // Add holiday pay entry for each eligible engineer
   for (const eng of eligibleEngineers) {
     if (totalHolidayHours > 0) {
-      const holidayPay = totalHolidayHours * eng.holiday_pay_rate;
+      const holidayPay = roundPayToCents(totalHolidayHours * eng.holiday_pay_rate);
       data.push({
         user_id: eng.id,
         engineer_name: eng.name,
@@ -6323,6 +6341,7 @@ app.get('/api/reports/overpayments', auth, adminOnly, (req, res) => {
     let totalOwed = 0;
     const hourlyProjectIds = new Set();
     const monthlyProjectsCounted = new Set();
+    const hourlyPayByLine = new Map();
     for (const ts of hourlyTimesheets) {
       hourlyProjectIds.add(ts.project_id);
       if (ts.project_type === 'fixed_monthly') {
@@ -6332,36 +6351,48 @@ app.get('/api/reports/overpayments', auth, adminOnly, (req, res) => {
         }
         continue;
       }
-      // Hourly — calculate with OT
+      // Hourly — calculate with OT, month by month like the payroll report
       const entries = db.prepare(
-        'SELECT hours FROM timesheet_entries WHERE timesheet_id = ? AND entry_date BETWEEN ? AND ? AND hours > 0'
+        'SELECT entry_date, hours FROM timesheet_entries WHERE timesheet_id = ? AND entry_date BETWEEN ? AND ? AND hours > 0'
       ).all(ts.ts_id, periodStart, periodEnd);
-      const totalHrs = entries.reduce((s, e) => s + (e.hours || 0), 0);
-      if (totalHrs <= 0) continue;
+      const entriesByMonth = entries.reduce((byMonth, entry) => {
+        const month = entry.entry_date.slice(0, 7);
+        return byMonth.set(month, [...(byMonth.get(month) || []), entry]);
+      }, new Map());
 
       const payRate = ts.pay_rate || 0;
       const otPayRate = ts.ot_pay_rate || 0;
       const otType = ts.overtime_type;
       const isMonthlyTs = ts.requires_daily_logs === 0;
-      let regularHrs = totalHrs, otHrs = 0;
 
-      if (isMonthlyTs) {
-        if (ts.ts_ot_hours > 0 && otPayRate > 0) {
-          otHrs = ts.ts_ot_hours;
-          regularHrs = totalHrs - otHrs;
+      for (const [month, monthEntries] of entriesByMonth) {
+        const totalHrs = monthEntries.reduce((s, e) => s + (e.hours || 0), 0);
+        if (totalHrs <= 0) continue;
+        let regularHrs = totalHrs, otHrs = 0;
+
+        if (isMonthlyTs) {
+          if (ts.ts_ot_hours > 0 && otPayRate > 0) {
+            otHrs = ts.ts_ot_hours;
+            regularHrs = totalHrs - otHrs;
+          }
+        } else if (otType === 'weekly_40' && totalHrs > 40 && otPayRate > 0) {
+          regularHrs = 40;
+          otHrs = totalHrs - 40;
+        } else if (otType === 'daily_8' && otPayRate > 0) {
+          regularHrs = 0; otHrs = 0;
+          for (const e of monthEntries) {
+            const h = e.hours || 0;
+            regularHrs += Math.min(h, 8);
+            otHrs += Math.max(0, h - 8);
+          }
         }
-      } else if (otType === 'weekly_40' && totalHrs > 40 && otPayRate > 0) {
-        regularHrs = 40;
-        otHrs = totalHrs - 40;
-      } else if (otType === 'daily_8' && otPayRate > 0) {
-        regularHrs = 0; otHrs = 0;
-        for (const e of entries) {
-          const h = e.hours || 0;
-          regularHrs += Math.min(h, 8);
-          otHrs += Math.max(0, h - 8);
-        }
+        const lineKey = `${ts.project_id}|${month}`;
+        hourlyPayByLine.set(lineKey, (hourlyPayByLine.get(lineKey) || 0) + (regularHrs * payRate) + (otHrs * otPayRate));
       }
-      totalOwed += (regularHrs * payRate) + (otHrs * otPayRate);
+    }
+    // Payroll rounds each project's pay per month, half cents up to the engineer (pay-rounding.js)
+    for (const linePay of hourlyPayByLine.values()) {
+      totalOwed += roundPayToCents(linePay);
     }
     for (const fp of fixedPriceWork) {
       if (hourlyProjectIds.has(fp.project_id)) continue;
@@ -6370,7 +6401,7 @@ app.get('/api/reports/overpayments', auth, adminOnly, (req, res) => {
 
     if (engineer.holiday_pay_eligible && engineer.holiday_pay_rate) {
       for (const hol of holidays) {
-        totalOwed += (hol.hours || 0) * engineer.holiday_pay_rate;
+        totalOwed += roundPayToCents((hol.hours || 0) * engineer.holiday_pay_rate);
       }
     }
 
