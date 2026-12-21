@@ -34,6 +34,7 @@ const { checkEntriesBudget } = require('./entries-budget');
 const timesheetReturn = require('./timesheet-return');
 const { roundPayToCents, roundPayRows } = require('./pay-rounding');
 const invoiceReadyDetail = require('./invoice-ready-detail');
+const decemberHold = require('./december-hold');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -642,7 +643,7 @@ app.delete('/api/holidays/:id', auth, adminOnly, (req, res) => {
 
 app.get('/api/users', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, exclude_from_costs, pay_delay_months, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
+  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, exclude_from_costs, pay_delay_months, hold_december_pay, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
   const masked = users.map(u => {
     const decrypted = decryptTaxId(u.tax_id);
     return {
@@ -783,6 +784,9 @@ app.post('/api/users', auth, adminOnly, (req, res) => {
         bank_routing_2 || null, bank_account_2 || null, bank_account_type_2 || 'checking',
         bank_pct_1 ?? 100, bank_pct_2 ?? 0
       );
+    if (req.body.hold_december_pay) {
+      db.prepare('UPDATE users SET hold_december_pay = 1 WHERE id = ?').run(result.lastInsertRowid);
+    }
     if (req.body.exclude_from_costs) {
       db.prepare('UPDATE users SET exclude_from_costs = 1 WHERE id = ?').run(result.lastInsertRowid);
     }
@@ -867,6 +871,9 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   }
   if (req.body.exclude_from_costs !== undefined) {
     db.prepare('UPDATE users SET exclude_from_costs = ? WHERE id = ?').run(req.body.exclude_from_costs ? 1 : 0, req.params.id);
+  }
+  if (req.body.hold_december_pay !== undefined) {
+    db.prepare('UPDATE users SET hold_december_pay = ? WHERE id = ?').run(req.body.hold_december_pay ? 1 : 0, req.params.id);
   }
   if (taxNameFields) {
     taxName.logTaxNameChanges(db, req.params.id, 'admin', current, taxNameFields);
@@ -5561,7 +5568,13 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     ORDER BY pa.created_at
   `).all();
 
-  res.json({ data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward, lateTimesheets });
+  // Engineers paid 12 times a calendar year: their December pay waits for the January payroll
+  const held = decemberHold.applyDecemberHold(db, { periodStart: period_start, periodEnd: period_end, data, lateTimesheets });
+
+  res.json({
+    data: held.data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward,
+    lateTimesheets: held.lateTimesheets, heldForJanuary: held.heldForJanuary,
+  });
 });
 
 // ACH Export - Generate Chase CSV file for payroll (supports GET for backward compat and POST with overrides)

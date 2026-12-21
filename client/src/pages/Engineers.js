@@ -26,6 +26,7 @@ const emptyUser = {
   bank_routing_2: '', bank_account_2: '', bank_account_type_2: 'checking',
   bank_pct_1: 100, bank_pct_2: 0,
   pay_delay_months: 0,
+  hold_december_pay: false,
   active: 1,
   send_welcome: true,
 };
@@ -180,6 +181,7 @@ export default function Engineers() {
       bank_pct_1: user.bank_pct_1 ?? 100,
       bank_pct_2: user.bank_pct_2 ?? 0,
       pay_delay_months: user.pay_delay_months || 0,
+      hold_december_pay: user.hold_december_pay === 1,
       address: user.address || '',
       city: user.city || '',
       state: user.state || '',
@@ -266,6 +268,7 @@ export default function Engineers() {
         bank_pct_1: form.role === 'engineer' ? (parseInt(form.bank_pct_1) || 100) : 100,
         bank_pct_2: form.role === 'engineer' ? (parseInt(form.bank_pct_2) || 0) : 0,
         pay_delay_months: form.role === 'engineer' ? (parseInt(form.pay_delay_months) || 0) : 0,
+        hold_december_pay: form.role === 'engineer' && form.hold_december_pay ? 1 : 0,
         address: form.address || '',
         city: form.city || '',
         state: form.state || '',
@@ -473,6 +476,11 @@ Use the Welcome Email button to try again.`);
                       {eng.pay_delay_months > 0 && (
                         <span style={{ marginLeft: 6, fontSize: 10, background: '#dbeafe', color: '#1e40af', padding: '1px 5px', borderRadius: 4 }}>
                           {eng.pay_delay_months}mo delay
+                        </span>
+                      )}
+                      {eng.hold_december_pay === 1 && (
+                        <span style={{ marginLeft: 6, fontSize: 10, background: '#ede9fe', color: '#5b21b6', padding: '1px 5px', borderRadius: 4 }}>
+                          Dec paid in Jan
                         </span>
                       )}
                     </td>
@@ -801,6 +809,18 @@ Use the Welcome Email button to try again.`);
                       <option value={2}>Paid 2 months behind</option>
                     </select>
                     <div className="form-hint">Engineers paid behind will show previous month's work in payroll</div>
+                  </div>
+                  <div className="form-group">
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={!!form.hold_december_pay}
+                        onChange={(e) => setForm({ ...form, hold_december_pay: e.target.checked })}
+                        style={{ width: 18, height: 18 }}
+                      />
+                      <span>Hold December pay until January</span>
+                    </label>
+                    <div className="form-hint">Keeps this engineer at 12 payments per calendar year. The December payroll and ACH file leave them out; the January payroll pays their December hours.</div>
                   </div>
                 </div>
                 {modal === 'edit' && (

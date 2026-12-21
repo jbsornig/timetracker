@@ -93,6 +93,7 @@ export default function Reports() {
   const [hoursCustomerFilter, setHoursCustomerFilter] = useState('');
   const [payrollData, setPayrollData] = useState([]);
   const [lateTimesheets, setLateTimesheets] = useState([]);
+  const [heldForJanuary, setHeldForJanuary] = useState([]);
   const [includedLateIds, setIncludedLateIds] = useState([]);
   const [lateBusyId, setLateBusyId] = useState(null);
   const [payrollHolidays, setPayrollHolidays] = useState([]);
@@ -223,6 +224,7 @@ export default function Reports() {
       );
       setPayrollData(response.data || []);
       setLateTimesheets(response.lateTimesheets || []);
+      setHeldForJanuary(response.heldForJanuary || []);
       setIncludedLateIds([]);
       setPayrollHolidays(response.holidays || []);
       setUnclearedAdvances(response.unclearedAdvances || []);
@@ -1290,6 +1292,26 @@ export default function Reports() {
                   Period: {formatDate(dateRange.period_start)} - {formatDate(dateRange.period_end)}
                 </p>
               </div>
+
+              {/* Engineers whose December pay waits for the January payroll */}
+              {heldForJanuary.length > 0 && (
+                <div style={{ marginBottom: 16, padding: '12px 16px', background: '#f5f3ff', borderRadius: 8, border: '1px solid #ddd6fe' }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4, color: '#5b21b6' }}>December pay held until January</div>
+                  <div style={{ fontSize: 13, color: '#6d28d9', marginBottom: 6 }}>
+                    Not in this payroll or the ACH file. The January payroll picks up their December hours.
+                  </div>
+                  {Object.values(heldForJanuary.reduce((byEngineer, row) => {
+                    const current = byEngineer[row.user_id] || { name: row.engineer_name, hours: 0, pay: 0 };
+                    return { ...byEngineer, [row.user_id]: { ...current, hours: current.hours + (row.total_hours || 0), pay: current.pay + (row.total_pay || 0) } };
+                  }, {})).map(engineer => (
+                    <div key={engineer.name} style={{ display: 'flex', gap: 16, fontSize: 14 }}>
+                      <span style={{ minWidth: 180 }}>{engineer.name}</span>
+                      <span style={{ fontFamily: 'DM Mono, monospace' }}>{engineer.hours.toFixed(2)} hrs</span>
+                      <span style={{ fontFamily: 'DM Mono, monospace' }}>{formatCurrency(engineer.pay)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* Holidays included in this period */}
               {payrollHolidays.length > 0 && (
