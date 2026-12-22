@@ -21,6 +21,7 @@ export default function Dashboard({ setPage }) {
   const [projects, setProjects] = useState([]);
   const [timesheets, setTimesheets] = useState([]);
   const [budgets, setBudgets] = useState([]);
+  const [showInactive, setShowInactive] = useState(false);
   const [earnings, setEarnings] = useState(null);
   const [messages, setMessages] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -89,6 +90,9 @@ export default function Dashboard({ setPage }) {
   if (user.role === 'admin') {
     const totalBilled = budgets.reduce((s, b) => s + (b.amount_billed || 0), 0);
     const totalPO = budgets.reduce((s, b) => s + (b.po_amount || 0), 0);
+    // The totals above cover every project; only the table hides inactive ones
+    const inactiveCount = budgets.filter(b => b.status !== 'active').length;
+    const visibleBudgets = showInactive ? budgets : budgets.filter(b => b.status === 'active');
 
     return (
       <div>
@@ -185,8 +189,16 @@ export default function Dashboard({ setPage }) {
         )}
 
         <div className="card">
-          <div className="card-title">Project Budget Overview</div>
-          {budgets.length === 0 ? <p style={{ color: '#94a3b8' }}>No projects yet.</p> : (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+            <div className="card-title" style={{ margin: 0 }}>Project Budget Overview</div>
+            {inactiveCount > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#64748b', cursor: 'pointer' }}>
+                <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} style={{ width: 16, height: 16 }} />
+                Show inactive ({inactiveCount})
+              </label>
+            )}
+          </div>
+          {visibleBudgets.length === 0 ? <p style={{ color: '#94a3b8' }}>{budgets.length === 0 ? 'No projects yet.' : 'No active projects.'}</p> : (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -195,12 +207,12 @@ export default function Dashboard({ setPage }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {budgets.map(b => {
+                  {visibleBudgets.map(b => {
                     const pct = b.po_amount > 0 ? (b.amount_billed / b.po_amount) * 100 : 0;
                     const cls = pct >= 90 ? 'progress-danger' : pct >= 70 ? 'progress-warn' : 'progress-good';
                     return (
                       <tr key={b.id}>
-                        <td><strong>{b.project_name}</strong><br /><span style={{ fontSize: 12, color: '#94a3b8' }}>{b.po_number}</span></td>
+                        <td><strong>{b.project_name}</strong>{b.status !== 'active' && <span className="badge badge-inactive" style={{ marginLeft: 8, fontSize: 10 }}>Inactive</span>}<br /><span style={{ fontSize: 12, color: '#94a3b8' }}>{b.po_number}</span></td>
                         <td>{b.customer_name}</td>
                         <td>${(b.po_amount || 0).toLocaleString()}</td>
                         <td>${(b.amount_billed || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>

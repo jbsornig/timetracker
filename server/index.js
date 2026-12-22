@@ -6635,7 +6635,7 @@ app.get('/api/reports/hours-summary', auth, adminOnly, (req, res) => {
 app.get('/api/reports/project-budget', auth, adminOnly, (req, res) => {
   const db = getDb();
   const data = db.prepare(`
-    SELECT p.id, p.name as project_name, p.po_number, p.project_type,
+    SELECT p.id, p.name as project_name, p.po_number, p.project_type, p.status,
            CASE WHEN p.project_type = 'fixed_price' THEN p.total_cost ELSE p.po_amount END as po_amount,
            c.name as customer_name,
            cc.name as contact_name,
