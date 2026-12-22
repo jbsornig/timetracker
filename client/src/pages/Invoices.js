@@ -2634,13 +2634,15 @@ function DailyTimeReport({ timesheet, settings, projectName, customerName, locat
   weekDates.forEach(date => {
     const entry = entriesByDate[date];
     if (entry && entry.hours) {
-      totalST += entry.hours; // All hours as ST for now
+      totalST += entry.hours - (entry.ot_hours || 0);
+      totalOT += entry.ot_hours || 0;
     }
   });
   const grandTotal = totalST + totalOT + totalPT;
   const isFixedMonthly = ts.is_fixed_monthly;
   const rate = isFixedMonthly ? 0 : (ts.bill_rate || 0);
-  const laborSubtotal = isFixedMonthly ? (ts.bill_rate || 0) : (grandTotal * rate);
+  const laborSubtotal = isFixedMonthly ? (ts.bill_rate || 0) : (totalST * rate + totalOT * (ts.ot_bill_rate || 0));
+  const otRate = `${currencySymbol}${(ts.ot_bill_rate || 0).toFixed(2)}/hr`;
 
   // Styles - ultra compact to fit on one page even on mobile
   const cellStyle = { border: '1px solid #000', padding: '1px 2px', fontSize: '6pt', height: '14px', verticalAlign: 'middle' };
@@ -2678,7 +2680,7 @@ function DailyTimeReport({ timesheet, settings, projectName, customerName, locat
           <div style={{ fontWeight: 'bold', fontSize: '9pt', marginBottom: '1px' }}>Daily Time Report</div>
           <div style={{ fontSize: '5pt', lineHeight: '1.2' }}>
             Mon shift 1 - Sun shift 3<br/>
-            {isFixedMonthly ? 'Fixed Monthly' : `${currencySymbol}${rate.toFixed(2)}/hr`} | ST = All | OT/PT = N/A
+            {isFixedMonthly ? 'Fixed Monthly' : `${currencySymbol}${rate.toFixed(2)}/hr`} | {totalOT > 0 ? `OT = ${otRate} | PT = N/A` : 'ST = All | OT/PT = N/A'}
           </div>
         </div>
         {/* Right: Timesheet Info - compact */}
@@ -2717,7 +2719,7 @@ function DailyTimeReport({ timesheet, settings, projectName, customerName, locat
             const formattedDate = `${dateObj.getMonth() + 1}/${dateObj.getDate()}/${dateObj.getFullYear()}`;
             const dayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dateObj.getDay()];
             const hours = entry.hours || 0;
-            const st = hours > 0 ? hours.toFixed(2) : '0.00';
+            const otHours = entry.ot_hours || 0;
 
             return (
               <React.Fragment key={date}>
@@ -2730,12 +2732,12 @@ function DailyTimeReport({ timesheet, settings, projectName, customerName, locat
                   <td style={centerCell}></td>
                   <td style={centerCell}>{formatTime(entry.start_time)}</td>
                   <td style={centerCell}>{formatTime(entry.end_time)}</td>
-                  <td style={centerCell}>{hours > 0 ? st : '0.00'}</td>
+                  <td style={centerCell}>{(hours - otHours).toFixed(2)}</td>
+                  <td style={centerCell}>{otHours.toFixed(2)}</td>
                   <td style={centerCell}>0.00</td>
                   <td style={centerCell}>0.00</td>
                   <td style={centerCell}>0.00</td>
-                  <td style={centerCell}>0.00</td>
-                  <td style={{ ...centerCell, fontWeight: 'bold' }}>{hours > 0 ? st : '0.00'}</td>
+                  <td style={{ ...centerCell, fontWeight: 'bold' }}>{hours.toFixed(2)}</td>
                 </tr>
                 {/* Description Row */}
                 <tr>
@@ -2781,9 +2783,9 @@ function DailyTimeReport({ timesheet, settings, projectName, customerName, locat
           </div>
           <div style={{ textAlign: 'right', padding: '0px 2px', fontSize: '5pt' }}><strong>Exp Subtotal:</strong> {currencySymbol}0.00</div>
           <div style={{ textAlign: 'right', padding: '0px 2px', fontSize: '5pt' }}>
-            {isFixedMonthly ? `Fixed Monthly | Hours: ${grandTotal.toFixed(2)}` : `Rate: ${currencySymbol}${rate.toFixed(2)}/hr | Hours: ${grandTotal.toFixed(2)}`}
+            {isFixedMonthly ? `Fixed Monthly | Hours: ${grandTotal.toFixed(2)}` : `Rate: ${currencySymbol}${rate.toFixed(2)}/hr${totalOT > 0 ? ` | OT Rate: ${otRate}` : ''} | Hours: ${grandTotal.toFixed(2)}`}
           </div>
-          <div style={{ textAlign: 'right', padding: '1px 2px', fontWeight: 'bold', fontSize: '6pt' }}>Total: {currencySymbol}{laborSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+          <div style={{ textAlign: 'right', padding: '1px 2px', fontWeight: 'bold', fontSize: '6pt' }}>Total: {formatMoney(currencySymbol, laborSubtotal)}</div>
         </div>
       </div>
     </div>

@@ -34,6 +34,7 @@ const { checkEntriesBudget } = require('./entries-budget');
 const timesheetReturn = require('./timesheet-return');
 const { roundPayToCents, roundPayRows } = require('./pay-rounding');
 const invoiceReadyDetail = require('./invoice-ready-detail');
+const { addDailyOvertime } = require('./invoice-overtime');
 const decemberHold = require('./december-hold');
 const taxName = require('./tax-name');
 const { restoreUser } = require('./user-restore');
@@ -3155,11 +3156,12 @@ app.get('/api/invoices/:id', auth, adminOnly, (req, res) => {
           regular_hours: regularHrs,
           ot_hours: otHrs,
           total_hours: hrs,
-          entries: entries.map(e => ({
+          entries: addDailyOvertime(entries, { overtimeType: otType, isMonthlyTimesheet: isMonthlyTs, regularHours: regularHrs, otHours: otHrs }).map(e => ({
             entry_date: e.entry_date,
             start_time: e.start_time,
             end_time: e.end_time,
             hours: e.hours,
+            ot_hours: e.ot_hours,
             shift: e.shift,
             description: e.description
           }))
@@ -3822,11 +3824,12 @@ app.post('/api/invoices/generate', auth, adminOnly, (req, res) => {
             regular_hours: regularHrs,
             ot_hours: otHrs,
             total_hours: hrs,
-            entries: entries.map(e => ({
+            entries: addDailyOvertime(entries, { overtimeType: otType, isMonthlyTimesheet: isMonthlyTs, regularHours: regularHrs, otHours: otHrs }).map(e => ({
               entry_date: e.entry_date,
               start_time: e.start_time,
               end_time: e.end_time,
               hours: e.hours,
+              ot_hours: e.ot_hours,
               shift: e.shift,
               description: e.description
             }))

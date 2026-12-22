@@ -5,6 +5,7 @@ const chromium = require('@sparticuz/chromium');
 const vendorBilling = require('./vendor-billing');
 const poLineBilling = require('./po-line-billing');
 const { renderRecipientBlockHtml } = require('./recipient-address');
+const { buildHourlyInvoiceLines } = require('./invoice-overtime');
 const { normalizeInvoiceLayout, renderClassicInvoicePageHtml } = require('./classic-invoice-page');
 
 const INVOICE_EMAIL_QUERY = `
@@ -84,7 +85,8 @@ function buildInvoicePdf(db, invoice, settings) {
   // Get line items and timesheet details
   // Find timesheets that have entries stamped with this invoice ID
   const timesheets = db.prepare(`
-    SELECT DISTINCT ts.*, u.name as engineer_name, u.engineer_id, ep.bill_rate, ep.monthly_bill, ep.monthly_pay, p.project_type
+    SELECT DISTINCT ts.*, u.name as engineer_name, u.engineer_id, ep.bill_rate, ep.ot_bill_rate, ep.monthly_bill, ep.monthly_pay,
+           p.project_type, p.overtime_type, p.requires_daily_logs
     FROM timesheets ts
     JOIN users u ON u.id = ts.user_id
     JOIN projects p ON p.id = ts.project_id
@@ -103,6 +105,7 @@ function buildInvoicePdf(db, invoice, settings) {
       .all(ts.id, invoice.id);
     const hrs = entries.reduce((s, e) => s + (e.hours || 0), 0);
     if (hrs > 0) {
+      const hourly = isFixedMonthly ? null : buildHourlyInvoiceLines(ts, entries);
       if (isFixedMonthly) {
         const existing = lineItems.find(li => li.engineer === ts.engineer_name);
         if (existing) {
@@ -111,16 +114,17 @@ function buildInvoicePdf(db, invoice, settings) {
           lineItems.push({ engineer: ts.engineer_name, hours: hrs, rate: ts.monthly_bill || 0, amount: ts.monthly_bill || 0, is_fixed_monthly: true });
         }
       } else {
-        lineItems.push({ engineer: ts.engineer_name, hours: hrs, rate: ts.bill_rate || 0, amount: hrs * (ts.bill_rate || 0), week_ending: ts.week_ending });
+        lineItems.push(...hourly.lineItems);
       }
       timesheetDetails.push({
         engineer_name: ts.engineer_name,
         engineer_id: ts.engineer_id,
         week_ending: ts.week_ending,
         bill_rate: isFixedMonthly ? (ts.monthly_bill || 0) : ts.bill_rate,
+        ot_bill_rate: ts.ot_bill_rate || 0,
         is_fixed_monthly: isFixedMonthly,
         total_hours: hrs,
-        entries
+        entries: hourly ? hourly.entries : entries
       });
     }
   }
@@ -320,12 +324,17 @@ function buildInvoicePdf(db, invoice, settings) {
       const weekDates = allWeekDates.filter(date => date >= invoice.period_start && date <= invoice.period_end);
 
       // Calculate totals
-      let totalST = 0;
+      let totalST = 0, totalOT = 0;
       weekDates.forEach(date => {
         const entry = entriesByDate[date];
-        if (entry && entry.hours) totalST += entry.hours;
+        if (entry && entry.hours) {
+          totalST += entry.hours - (entry.ot_hours || 0);
+          totalOT += entry.ot_hours || 0;
+        }
       });
-      const laborSubtotal = isFixedMonthlyTs ? (ts.bill_rate || 0) : (totalST * rate);
+      const totalHours = totalST + totalOT;
+      const otRate = `${cs}${(ts.ot_bill_rate || 0).toFixed(2)}/hr`;
+      const laborSubtotal = isFixedMonthlyTs ? (ts.bill_rate || 0) : (totalST * rate + totalOT * (ts.ot_bill_rate || 0));
 
       // Build rows
       const rowsHtml = weekDates.map((date) => {
@@ -334,7 +343,7 @@ function buildInvoicePdf(db, invoice, settings) {
         const formattedDate = `${dateObj.getMonth() + 1}/${dateObj.getDate()}/${dateObj.getFullYear()}`;
         const dayName = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dateObj.getDay()];
         const hours = entry.hours || 0;
-        const st = hours > 0 ? hours.toFixed(2) : '0.00';
+        const otHours = entry.ot_hours || 0;
 
         return `
           <tr>
@@ -345,12 +354,12 @@ function buildInvoicePdf(db, invoice, settings) {
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;"></td>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">${formatTime(entry.start_time)}</td>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">${formatTime(entry.end_time)}</td>
-            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">${st}</td>
+            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">${(hours - otHours).toFixed(2)}</td>
+            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">${otHours.toFixed(2)}</td>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">0.00</td>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">0.00</td>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">0.00</td>
-            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center;">0.00</td>
-            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${st}</td>
+            <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${hours.toFixed(2)}</td>
           </tr>
           <tr>
             <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; height: 45px; vertical-align: top;"><strong>Description:</strong></td>
@@ -371,7 +380,7 @@ function buildInvoicePdf(db, invoice, settings) {
             </div>
             <div style="width: 160px; text-align: center;">
               <div style="font-weight: bold; font-size: 9pt; margin-bottom: 1px;">Daily Time Report</div>
-              <div style="font-size: 5pt;">Mon shift 1 - Sun shift 3<br/>${isFixedMonthlyTs ? 'Fixed Monthly' : `${cs}${rate.toFixed(2)}/hr`} | ST = All | OT/PT = N/A</div>
+              <div style="font-size: 5pt;">Mon shift 1 - Sun shift 3<br/>${isFixedMonthlyTs ? 'Fixed Monthly' : `${cs}${rate.toFixed(2)}/hr`} | ${totalOT > 0 ? `OT = ${otRate} | PT = N/A` : 'ST = All | OT/PT = N/A'}</div>
             </div>
             <div style="width: 180px; font-size: 5pt; line-height: 1.1;">
               <div><span style="display: inline-block; width: 55px; text-align: right; padding-right: 2px;">Week Ending:</span><strong>${weekEnding}</strong></div>
@@ -406,11 +415,11 @@ function buildInvoicePdf(db, invoice, settings) {
               <tr style="background: #f5f5f5;">
                 <td colspan="7" style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; font-weight: bold;">Weekly Totals:</td>
                 <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${totalST.toFixed(2)}</td>
+                <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${totalOT.toFixed(2)}</td>
                 <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">0.00</td>
                 <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">0.00</td>
                 <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">0.00</td>
-                <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">0.00</td>
-                <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${totalST.toFixed(2)}</td>
+                <td style="border: 1px solid #000; padding: 1px 2px; font-size: 6pt; text-align: center; font-weight: bold;">${totalHours.toFixed(2)}</td>
               </tr>
             </tbody>
           </table>
@@ -433,8 +442,8 @@ function buildInvoicePdf(db, invoice, settings) {
               <div style="background: #f5f5f5; text-align: center; font-weight: bold; border-bottom: 1px solid #000; padding: 0 1px; font-size: 5pt;">Expenses</div>
               <div style="padding: 0 2px; font-size: 5pt;">Air: ${cs}0 | Car: ${cs}0 | Meals: ${cs}0 | Parking: ${cs}0 | Misc: ${cs}0</div>
               <div style="text-align: right; padding: 0 2px; font-size: 5pt;"><strong>Exp Subtotal:</strong> ${cs}0.00</div>
-              <div style="text-align: right; padding: 0 2px; font-size: 5pt;">${isFixedMonthlyTs ? `Fixed Monthly | Hours: ${totalST.toFixed(2)}` : `Rate: ${cs}${rate.toFixed(2)}/hr | Hours: ${totalST.toFixed(2)}`}</div>
-              <div style="text-align: right; padding: 1px 2px; font-weight: bold; font-size: 6pt;">Total: ${cs}${laborSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
+              <div style="text-align: right; padding: 0 2px; font-size: 5pt;">${isFixedMonthlyTs ? `Fixed Monthly | Hours: ${totalHours.toFixed(2)}` : `Rate: ${cs}${rate.toFixed(2)}/hr${totalOT > 0 ? ` | OT Rate: ${otRate}` : ''} | Hours: ${totalHours.toFixed(2)}`}</div>
+              <div style="text-align: right; padding: 1px 2px; font-weight: bold; font-size: 6pt;">Total: ${cs}${money(laborSubtotal)}</div>
             </div>
           </div>
         </div>
