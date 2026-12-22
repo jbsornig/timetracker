@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
+import { addOutstanding, splitByVisibility, countUnpaidInvoices } from '../dashboard-budgets';
 
 // Remaining hours or pay from the engineer's statement; null means no allocation set.
 function StatementRemaining({ value, sub }) {
@@ -22,6 +23,7 @@ export default function Dashboard({ setPage }) {
   const [timesheets, setTimesheets] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [showInactive, setShowInactive] = useState(false);
+  const [balances, setBalances] = useState(null);
   const [earnings, setEarnings] = useState(null);
   const [messages, setMessages] = useState([]);
   const [payments, setPayments] = useState([]);
@@ -44,7 +46,8 @@ export default function Dashboard({ setPage }) {
       user.role !== 'admin' ? apiFetch('/my-payments') : Promise.resolve([]),
       user.role !== 'admin' ? apiFetch('/my-holidays') : Promise.resolve(null),
       user.role === 'admin' ? apiFetch(`/reports/overpayments?year=${year}`) : Promise.resolve([]),
-    ]).then(([p, t, b, e, m, pay, hol, op]) => { setProjects(p); setTimesheets(t); setBudgets(b); setEarnings(e); setMessages(m || []); setPayments(pay || []); setHolidayInfo(hol); setOverpayments(op || []); setLoading(false); }).catch(() => setLoading(false));
+      user.role === 'admin' ? apiFetch('/balances') : Promise.resolve(null),
+    ]).then(([p, t, b, e, m, pay, hol, op, bal]) => { setProjects(p); setTimesheets(t); setBudgets(b); setEarnings(e); setMessages(m || []); setPayments(pay || []); setHolidayInfo(hol); setOverpayments(op || []); setBalances(bal); setLoading(false); }).catch(() => setLoading(false));
   }, [user]);
 
   const handleWriteoff = async () => {
@@ -91,8 +94,12 @@ export default function Dashboard({ setPage }) {
     const totalBilled = budgets.reduce((s, b) => s + (b.amount_billed || 0), 0);
     const totalPO = budgets.reduce((s, b) => s + (b.po_amount || 0), 0);
     // The totals above cover every project; only the table hides inactive ones
-    const inactiveCount = budgets.filter(b => b.status !== 'active').length;
-    const visibleBudgets = showInactive ? budgets : budgets.filter(b => b.status === 'active');
+    const budgetRows = addOutstanding(budgets, balances);
+    const { listed, hideable } = splitByVisibility(budgetRows);
+    const inactiveCount = hideable.length;
+    const visibleBudgets = showInactive ? budgetRows : listed;
+    const totalOutstanding = balances?.total_outstanding || 0;
+    const unpaidInvoices = countUnpaidInvoices(balances);
 
     return (
       <div>
@@ -119,6 +126,11 @@ export default function Dashboard({ setPage }) {
             <div className="stat-value">${totalBilled.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</div>
             <div className="stat-sub">of ${totalPO.toLocaleString()} PO value</div>
           </div>
+          <button type="button" className="stat-card" onClick={() => setPage('invoices')} title="Open Invoices" style={{ textAlign: 'left', font: 'inherit', cursor: 'pointer' }}>
+            <div className="stat-label">Outstanding</div>
+            <div className="stat-value" style={{ color: totalOutstanding > 0 ? '#d97706' : undefined }}>${totalOutstanding.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}</div>
+            <div className="stat-sub">on {unpaidInvoices} unpaid invoice{unpaidInvoices === 1 ? '' : 's'}</div>
+          </button>
           <div className="stat-card">
             <div className="stat-label">Total Hours Logged</div>
             <div className="stat-value">{totalHours.toFixed(1)}</div>
@@ -203,7 +215,7 @@ export default function Dashboard({ setPage }) {
               <table>
                 <thead>
                   <tr>
-                    <th>Project</th><th>Customer</th><th>PO Amount</th><th>Billed</th><th>Remaining</th><th>Usage</th>
+                    <th>Project</th><th>Customer</th><th>PO Amount</th><th>Billed</th><th>Outstanding</th><th>PO Remaining</th><th>Usage</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -216,6 +228,7 @@ export default function Dashboard({ setPage }) {
                         <td>{b.customer_name}</td>
                         <td>${(b.po_amount || 0).toLocaleString()}</td>
                         <td>${(b.amount_billed || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                        <td style={{ color: b.outstanding > 0 ? '#d97706' : '#94a3b8', fontWeight: b.outstanding > 0 ? 600 : undefined }}>{b.outstanding > 0 ? formatCurrency(b.outstanding) : '—'}</td>
                         <td style={{ color: b.remaining < 0 ? '#ef4444' : undefined }}>${(b.remaining || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                         <td style={{ minWidth: 120 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
