@@ -7,6 +7,7 @@ import { getLocalToday } from '../local-date';
 import { getNextEngineerId, findEngineerIdOwner } from '../engineer-id';
 import { sortUsers, nextSort, DEFAULT_USER_SORT } from '../user-sort';
 import SortableHeader from '../components/SortableHeader';
+import CurrentBankNumbers from '../components/CurrentBankNumbers';
 
 import { getTaxNameError, describeTaxName, getHistoryFieldLabel, getHistoryValueLabel } from '../tax-name';
 function formatPhone(value) {
@@ -56,6 +57,7 @@ export default function Engineers() {
   const [emailResult, setEmailResult] = useState(null);
   const [showTaxId, setShowTaxId] = useState(false);
   const [revealedTaxId, setRevealedTaxId] = useState('');
+  const [bankDetails, setBankDetails] = useState(null);
   const [textModal, setTextModal] = useState(false);
   const [textForm, setTextForm] = useState({ message: '' });
   const [sendingText, setSendingText] = useState(false);
@@ -198,7 +200,22 @@ export default function Engineers() {
     setShowHistory(false);
     setShowTaxId(false);
     setRevealedTaxId('');
+    setBankDetails(null);
     setModal('edit');
+  };
+
+  // Full bank numbers, only while they belong to the user being edited
+  const shownBank = bankDetails && bankDetails.user_id === form.id ? bankDetails : null;
+
+  const toggleBankDetails = async () => {
+    if (shownBank) { setBankDetails(null); return; }
+    setError('');
+    try {
+      setBankDetails(await apiFetch(`/users/${form.id}/bank-details/view`, { method: 'POST' }));
+      setShowHistory(false); // reopening it loads the new "viewed" record
+    } catch (e) {
+      setError(`Could not show the bank numbers: ${e.message}`);
+    }
   };
 
   const openProjects = async (engineer) => {
@@ -852,9 +869,12 @@ Use the Welcome Email button to try again.`);
                       <span style={{ fontSize: 13, color: '#64748b' }}>{form.bank_pct_1}%</span>
                     </div>
                     {modal === 'edit' && engineers.find(e => e.id === form.id)?.has_banking && (
-                      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
-                        Current: {engineers.find(e => e.id === form.id)?.bank_routing_masked} / {engineers.find(e => e.id === form.id)?.bank_account_masked}
-                      </div>
+                      <CurrentBankNumbers
+                        routing={shownBank?.bank_routing || engineers.find(e => e.id === form.id)?.bank_routing_masked}
+                        account={shownBank?.bank_account || engineers.find(e => e.id === form.id)?.bank_account_masked}
+                        isShown={!!shownBank}
+                        onToggle={toggleBankDetails}
+                      />
                     )}
                     <div className="form-row">
                       <div className="form-group" style={{ flex: 1, marginBottom: 8 }}>
@@ -919,9 +939,12 @@ Use the Welcome Email button to try again.`);
                           <span style={{ fontSize: 13, color: '#64748b' }}>{form.bank_pct_2}%</span>
                         </div>
                         {modal === 'edit' && engineers.find(e => e.id === form.id)?.has_split && (
-                          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>
-                            Current: {engineers.find(e => e.id === form.id)?.bank_routing_2_masked} / {engineers.find(e => e.id === form.id)?.bank_account_2_masked}
-                          </div>
+                          <CurrentBankNumbers
+                            routing={shownBank?.bank_routing_2 || engineers.find(e => e.id === form.id)?.bank_routing_2_masked}
+                            account={shownBank?.bank_account_2 || engineers.find(e => e.id === form.id)?.bank_account_2_masked}
+                            isShown={!!shownBank}
+                            onToggle={toggleBankDetails}
+                          />
                         )}
                         <div className="form-row">
                           <div className="form-group" style={{ flex: 1, marginBottom: 8 }}>

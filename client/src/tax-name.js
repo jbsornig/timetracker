@@ -5,6 +5,7 @@ const HISTORY_FIELD_LABELS = {
   company_name: 'Company Name',
   tax_name_type: '1099 Name',
   start_date: 'Start Date',
+  bank_details_viewed: 'Bank Numbers Viewed',
 };
 
 const TAX_NAME_TYPE_LABELS = { person: 'Person', company: 'Company' };
@@ -30,6 +31,7 @@ export function getHistoryFieldLabel(fieldName) {
 }
 
 export function getHistoryValueLabel(fieldName, value) {
+  if (fieldName === 'bank_details_viewed') return '—'; // a look, not a change
   if (fieldName === 'tax_name_type') return TAX_NAME_TYPE_LABELS[value] || value;
   return value;
 }

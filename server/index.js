@@ -37,6 +37,7 @@ const invoiceReadyDetail = require('./invoice-ready-detail');
 const { addDailyOvertime } = require('./invoice-overtime');
 const decemberHold = require('./december-hold');
 const taxName = require('./tax-name');
+const { maskBankFields, viewBankDetails } = require('./bank-details');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
 const remittanceEmail = require('./remittance-email');
@@ -648,16 +649,10 @@ app.get('/api/users', auth, adminOnly, (req, res) => {
   const masked = users.map(u => {
     const decrypted = decryptTaxId(u.tax_id);
     return {
-      ...u,
+      ...maskBankFields(u),
       tax_id: undefined,
       tax_id_masked: decrypted ? maskTaxId(decrypted) : '',
-      has_tax_id: !!decrypted,
-      bank_account_masked: u.bank_account ? '****' + u.bank_account.slice(-4) : null,
-      bank_routing_masked: u.bank_routing ? '****' + u.bank_routing.slice(-4) : null,
-      bank_account_2_masked: u.bank_account_2 ? '****' + u.bank_account_2.slice(-4) : null,
-      bank_routing_2_masked: u.bank_routing_2 ? '****' + u.bank_routing_2.slice(-4) : null,
-      has_banking: !!(u.bank_routing && u.bank_account),
-      has_split: !!(u.bank_routing_2 && u.bank_account_2 && u.bank_pct_2 > 0)
+      has_tax_id: !!decrypted
     };
   });
   res.json(masked);
@@ -890,6 +885,19 @@ app.get('/api/users/:id/tax-id', auth, adminOnly, (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
   const decrypted = decryptTaxId(user.tax_id);
   res.json({ tax_id: decrypted });
+});
+
+// Full routing and account numbers for one user. POST because every view is recorded.
+app.post('/api/users/:id/bank-details/view', auth, adminOnly, (req, res) => {
+  try {
+    const details = viewBankDetails(getDb(), req.params.id, req.user.name || req.user.email);
+    if (!details) return res.status(404).json({ error: 'User not found' });
+    res.set('Cache-Control', 'no-store');
+    res.json(details);
+  } catch (error) {
+    console.error('Failed to show bank details:', error.message);
+    res.status(500).json({ error: 'Could not show the bank numbers. Try again.' });
+  }
 });
 
 // Profile change history for a user (admin only)

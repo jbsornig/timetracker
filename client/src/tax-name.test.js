@@ -31,4 +31,9 @@ describe('profile history labels', () => {
     expect(getHistoryValueLabel('tax_name_type', 'company')).toBe('Company');
     expect(getHistoryValueLabel('city', 'Detroit')).toBe('Detroit');
   });
+
+  it('shows a bank number view as a look, not a change', () => {
+    expect(getHistoryFieldLabel('bank_details_viewed')).toBe('Bank Numbers Viewed');
+    expect(getHistoryValueLabel('bank_details_viewed', '')).toBe('—');
+  });
 });
