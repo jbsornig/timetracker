@@ -303,9 +303,9 @@ export default function Dashboard({ setPage }) {
 
       <div className="stat-grid">
         <div className="stat-card accent">
-          <div className="stat-label">{currentYear} Earnings</div>
-          <div className="stat-value">${(earnings?.summary?.total_earnings || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-          <div className="stat-sub">{(earnings?.summary?.total_hours || 0).toFixed(1)} hours approved</div>
+          <div className="stat-label">Total Paid in {currentYear}</div>
+          <div className="stat-value">${(earnings?.summary?.total_paid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          <div className="stat-sub">{earnings?.payments?.length || 0} payments, by date paid</div>
         </div>
         <div className="stat-card" onClick={() => setPage('earnings')} style={{ cursor: 'pointer' }}>
           <div className="stat-label">Pending</div>

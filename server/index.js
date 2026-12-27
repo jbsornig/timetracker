@@ -37,6 +37,7 @@ const invoiceReadyDetail = require('./invoice-ready-detail');
 const { addDailyOvertime } = require('./invoice-overtime');
 const decemberHold = require('./december-hold');
 const taxName = require('./tax-name');
+const { getEarningsPayments, getLetterPayments, get1099Totals } = require('./engineer-payment-totals');
 const { maskBankFields, viewBankDetails } = require('./bank-details');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -6584,25 +6585,17 @@ app.get('/api/reports/my-earnings', auth, (req, res) => {
 
   const safeTimesheets = timesheets.map(({ monthly_bill, total_payment, fixed_amount, ts_ot_hours, requires_daily_logs, overtime_type, ...safe }) => safe);
 
-  // Match payments to the work they pay for: by pay period when it has one, so
-  // September's payroll paid on Oct 1 doesn't appear in an October report
-  const payments = db.prepare(`
-    SELECT id, amount, payment_date, payment_type, period_start, period_end, payment_method, notes
-    FROM engineer_payments
-    WHERE user_id = ? AND (
-      (period_start IS NOT NULL AND period_end IS NOT NULL AND period_start <= ? AND period_end >= ?)
-      OR ((period_start IS NULL OR period_end IS NULL) AND payment_date BETWEEN ? AND ?)
-    )
-    ORDER BY COALESCE(period_end, payment_date) DESC, payment_date DESC
-  `).all(req.user.id, dateEnd, dateStart, dateStart, dateEnd);
+  const paid = getEarningsPayments(db, req.user.id, dateStart, dateEnd);
 
   res.json({
     start_date: dateStart,
     end_date: dateEnd,
     timesheets: safeTimesheets,
     byProject: Object.values(byProject),
-    payments,
+    payments: paid.payments,
+    payments_basis: paid.basis,
     summary: {
+      total_paid: paid.total_paid,
       total_hours: totalHours,
       total_earnings: totalEarnings,
       pending_hours: pendingHours,
@@ -8224,24 +8217,7 @@ app.get('/api/engineer-payments/1099-summary', auth, adminOnly, (req, res) => {
   const db = getDb();
   const { year } = req.query;
   const taxYear = year || new Date().getFullYear();
-  const startDate = `${taxYear}-01-01`;
-  const endDate = `${taxYear}-12-31`;
-  const data = db.prepare(`
-    SELECT u.id as user_id, u.name as engineer_name, u.engineer_id, u.email, u.company_name, u.tax_name_type, u.tax_id,
-           COALESCE(SUM(ep.amount), 0) as total_paid,
-           COUNT(ep.id) as payment_count,
-           MIN(ep.payment_date) as first_payment,
-           MAX(ep.payment_date) as last_payment
-    FROM users u
-    LEFT JOIN engineer_payments ep ON ep.user_id = u.id AND (
-      ep.payment_date BETWEEN ? AND ?
-      OR (ep.period_start IS NOT NULL AND ep.period_end IS NOT NULL AND ep.period_start <= ? AND ep.period_end >= ?)
-    )
-    WHERE u.role = 'engineer'
-    GROUP BY u.id
-    HAVING total_paid > 0
-    ORDER BY u.name
-  `).all(startDate, endDate, endDate, startDate);
+  const data = get1099Totals(db, taxYear);
   res.json(data.map(withTaxNames));
 });
 
@@ -8255,15 +8231,8 @@ app.get('/api/engineer-payments/verification/:userId', auth, adminOnly, (req, re
   const startDate = period_start || `${new Date().getFullYear()}-01-01`;
   const endDate = period_end || new Date().toISOString().split('T')[0];
 
-  const payments = db.prepare(`
-    SELECT amount, payment_date, payment_type, period_start, period_end
-    FROM engineer_payments
-    WHERE user_id = ? AND (
-      payment_date BETWEEN ? AND ?
-      OR (period_start IS NOT NULL AND period_end IS NOT NULL AND period_start <= ? AND period_end >= ?)
-    )
-    ORDER BY payment_date
-  `).all(req.params.userId, startDate, endDate, endDate, startDate);
+  const payments = getLetterPayments(db, user.id, startDate, endDate)
+    .map(({ amount, payment_date, payment_type, period_start, period_end }) => ({ amount, payment_date, payment_type, period_start, period_end }));
 
   // Without a recorded start date, the earliest payment is the best evidence of when the engagement began
   const firstPayment = db.prepare('SELECT MIN(payment_date) AS first_date FROM engineer_payments WHERE user_id = ?').get(req.params.userId);

@@ -3,9 +3,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../api';
 import DataExportControls from '../components/DataExportControls';
 import MyStatement from '../components/MyStatement';
+import BeforeTimeTrackerTag from '../components/BeforeTimeTrackerTag';
 import { getLocalToday } from '../local-date';
-
-const PAYMENTS_NOTE = 'Payments are listed by the pay period they cover, not the date they were paid.';
+import { getPaymentsNote, getTimesheetsNote } from '../earnings-payments';
 
 function formatPaidOn(paymentDate) {
   return new Date(paymentDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -188,7 +188,7 @@ export default function Earnings() {
           {reportData.payments?.length > 0 && (
             <div className="card" style={{ marginBottom: 16 }}>
               <div style={{ fontWeight: 600, fontSize: 16, marginBottom: 4 }}>Payments Received</div>
-              <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>{PAYMENTS_NOTE}</div>
+              <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>{getPaymentsNote(reportData.payments_basis)}</div>
               <div className="table-wrap">
                 <table style={{ fontSize: 13 }}>
                   <thead>
@@ -203,7 +203,7 @@ export default function Earnings() {
                   <tbody>
                     {reportData.payments.map(p => (
                       <tr key={p.id}>
-                        <td>{formatPayPeriod(p)}</td>
+                        <td>{formatPayPeriod(p)}<BeforeTimeTrackerTag payment={p} /></td>
                         <td style={{ color: '#64748b' }}>{formatPaidOn(p.payment_date)}</td>
                         <td style={{ textTransform: 'capitalize' }}>{(p.payment_type || 'payroll').replace(/_/g, ' ')}</td>
                         <td style={{ textTransform: 'capitalize' }}>{(p.payment_method || '').replace(/_/g, ' ') || '—'}</td>
@@ -217,7 +217,7 @@ export default function Earnings() {
                     <tr style={{ background: '#f8fafc', fontWeight: 600 }}>
                       <td colSpan="4">Total Paid</td>
                       <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>
-                        ${reportData.payments.reduce((s, p) => s + (p.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        ${reportData.summary.total_paid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                     </tr>
                   </tfoot>
@@ -228,14 +228,26 @@ export default function Earnings() {
 
           <div className="card" style={{ background: '#f0fdf4', borderColor: '#10b981' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ fontWeight: 600, fontSize: 18 }}>Total Earnings</div>
+              <div style={{ fontWeight: 600, fontSize: 18 }}>Total Paid</div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ fontWeight: 700, fontSize: 24, color: '#10b981' }}>
-                  ${(reportData.summary?.total_earnings || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ${(reportData.summary?.total_paid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
                 <div style={{ fontSize: 13, color: '#64748b' }}>
-                  {(reportData.summary?.total_hours || 0).toFixed(2)} total hours
+                  {reportData.payments_basis === 'date_paid' ? 'by date paid' : 'by pay period'}
                 </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, borderTop: '1px solid #bbf7d0', marginTop: 12, paddingTop: 12, fontSize: 14 }}>
+              <div>
+                <div style={{ fontWeight: 600 }}>Approved Timesheets</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{getTimesheetsNote(reportData.payments)}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontWeight: 600 }}>
+                  ${(reportData.summary?.total_earnings || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>{(reportData.summary?.total_hours || 0).toFixed(2)} hours</div>
               </div>
             </div>
           </div>
@@ -258,9 +270,15 @@ export default function Earnings() {
 
       <div className="stat-grid">
         <div className="stat-card accent">
-          <div className="stat-label">{year} Total Earnings</div>
+          <div className="stat-label">Total Paid in {year}</div>
+          <div className="stat-value">${(data?.summary?.total_paid || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+          <div className="stat-sub">{data?.payments?.length || 0} payments, by date paid</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Approved Timesheets</div>
           <div className="stat-value">${(data?.summary?.total_earnings || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
           <div className="stat-sub">{(data?.summary?.total_hours || 0).toFixed(1)} hours approved</div>
+          {getTimesheetsNote(data?.payments) && <div className="stat-sub">{getTimesheetsNote(data?.payments)}</div>}
         </div>
         <div className="stat-card">
           <div className="stat-label">Pending Approval</div>
@@ -308,7 +326,7 @@ export default function Earnings() {
           </button>
         </div>
         <div style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>
-          Generate a printable report of your earnings sorted by project for any date range.
+          Generate a printable report of your timesheets and payments for any date range.
         </div>
       </div>
 
@@ -323,7 +341,7 @@ export default function Earnings() {
       {data?.payments?.length > 0 && (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-title">{year} Payments Received</div>
-          <div style={{ fontSize: 12, color: '#64748b', marginTop: -8, marginBottom: 12 }}>{PAYMENTS_NOTE}</div>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: -8, marginBottom: 12 }}>{getPaymentsNote(data.payments_basis)}</div>
           <div className="table-wrap">
             <table>
               <thead>
@@ -338,7 +356,7 @@ export default function Earnings() {
               <tbody>
                 {data.payments.map(p => (
                   <tr key={p.id}>
-                    <td>{formatPayPeriod(p)}</td>
+                    <td>{formatPayPeriod(p)}<BeforeTimeTrackerTag payment={p} /></td>
                     <td style={{ fontSize: 13, color: '#64748b' }}>{formatPaidOn(p.payment_date)}</td>
                     <td style={{ textTransform: 'capitalize' }}>{(p.payment_type || 'payroll').replace(/_/g, ' ')}</td>
                     <td style={{ textTransform: 'capitalize' }}>{(p.payment_method || '').replace(/_/g, ' ') || '—'}</td>
@@ -352,7 +370,7 @@ export default function Earnings() {
                 <tr style={{ background: '#f8fafc', fontWeight: 600 }}>
                   <td colSpan="4">Total Paid</td>
                   <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>
-                    ${data.payments.reduce((s, p) => s + (p.amount || 0), 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ${data.summary.total_paid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                 </tr>
               </tfoot>
