@@ -26,6 +26,7 @@ const { moveInvoiceToProject, InvoiceMoveError } = require('./invoice-move');
 const engineerStatement = require('./engineer-statement');
 const { getCarryForwardRanges, getCarryRangeForUser } = require('./payroll-carryover');
 const { findLateTimesheets } = require('./payroll-late-timesheets');
+const additionalPay = require('./payroll-additional-pay');
 const projectAvailability = require('./project-availability');
 const { findForeignEntryIds } = require('./timesheet-entry-ownership');
 const { createPoLineSubmissions } = require('./po-line-submissions');
@@ -5211,15 +5212,25 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     return [...normalData, ...delayedData];
   }
 
+  // Timesheets approved after this period's payroll was recorded for that engineer: owed as
+  // a second payment, so they are kept out of the regular rows (see payroll-additional-pay.js)
+  const additionalTimesheets = additionalPay.findAdditionalTimesheets(db, period_start, period_end);
+  const additionalIds = additionalTimesheets.map(ts => ts.timesheet_id);
+
+  function getTimesheetFilter(includePaid, onlyTimesheetIds) {
+    if (onlyTimesheetIds) {
+      return `AND ts.id IN (${onlyTimesheetIds.map(id => parseInt(id, 10)).filter(Number.isInteger).join(',') || 'NULL'})`;
+    }
+    return !includePaid && additionalIds.length > 0 ? `AND ts.id NOT IN (${additionalIds.join(',')})` : '';
+  }
+
   // Hourly query function — handles overtime splitting per timesheet
   function hourlyQuery(start, end, userIds, excludeIds, includePaid, onlyTimesheetIds = null) {
     const idFilter = userIds.length > 0
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
     const paidFilter = includePaid ? 'AND ts.paid_date IS NOT NULL' : 'AND ts.paid_date IS NULL';
-    const timesheetFilter = onlyTimesheetIds
-      ? `AND ts.id IN (${onlyTimesheetIds.map(id => parseInt(id, 10)).filter(Number.isInteger).join(',') || 'NULL'})`
-      : '';
+    const timesheetFilter = getTimesheetFilter(includePaid, onlyTimesheetIds);
     const rows = db.prepare(`
       SELECT ts.id as ts_id, ts.ot_hours as ts_ot_hours,
              u.id as user_id, u.name as engineer_name, u.engineer_id,
@@ -5296,7 +5307,8 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   }
 
   // Fixed monthly query function
-  function fixedMonthlyQuery(start, end, userIds, excludeIds, includePaid) {
+  function fixedMonthlyQuery(start, end, userIds, excludeIds, includePaid, onlyTimesheetIds = null) {
+    const timesheetFilter = getTimesheetFilter(includePaid, onlyTimesheetIds);
     const idFilter = userIds.length > 0
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
@@ -5317,14 +5329,15 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       JOIN projects p ON p.id = ts.project_id
       LEFT JOIN engineer_projects ep ON ep.user_id = ts.user_id AND ep.project_id = ts.project_id
       WHERE ts.status = 'approved' ${paidFilter} AND p.project_type = 'fixed_monthly'
-        AND te.entry_date BETWEEN ? AND ? ${idFilter}
+        AND te.entry_date BETWEEN ? AND ? ${idFilter} ${timesheetFilter}
       GROUP BY u.id, p.id
       ORDER BY u.name, p.name
     `).all(start, end));
   }
 
   // Fixed price query function
-  function fixedPriceQuery(start, end, userIds, excludeIds, includePaid) {
+  function fixedPriceQuery(start, end, userIds, excludeIds, includePaid, onlyTimesheetIds = null) {
+    const timesheetFilter = getTimesheetFilter(includePaid, onlyTimesheetIds);
     const idFilter = userIds.length > 0
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
@@ -5353,12 +5366,13 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       JOIN projects p ON p.id = ts.project_id
       LEFT JOIN engineer_projects ep ON ep.user_id = ts.user_id AND ep.project_id = ts.project_id
       WHERE ts.status = 'approved' ${paidFilter} AND p.project_type = 'fixed_price'
-        AND ts.week_ending BETWEEN ? AND ? ${idFilter}
+        AND ts.week_ending BETWEEN ? AND ? ${idFilter} ${timesheetFilter}
       ORDER BY u.name, p.name
     `).all(start, end));
   }
 
-  function pieceRateQuery(start, end, userIds, excludeIds, includePaid) {
+  function pieceRateQuery(start, end, userIds, excludeIds, includePaid, onlyTimesheetIds = null) {
+    const timesheetFilter = getTimesheetFilter(includePaid, onlyTimesheetIds);
     const idFilter = userIds.length > 0
       ? (excludeIds ? `AND u.id NOT IN (${userIds.join(',')})` : `AND u.id IN (${userIds.join(',')})`)
       : '';
@@ -5379,7 +5393,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       JOIN projects p ON p.id = ts.project_id
       LEFT JOIN engineer_projects ep ON ep.user_id = ts.user_id AND ep.project_id = ts.project_id
       WHERE ts.status = 'approved' ${paidFilter} AND p.project_type = 'piece_rate'
-        AND ts.week_ending BETWEEN ? AND ? ${idFilter}
+        AND ts.week_ending BETWEEN ? AND ? ${idFilter} ${timesheetFilter}
       ORDER BY u.name, p.name
     `).all(start, end));
   }
@@ -5414,6 +5428,21 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
       late_timesheet_id: late.timesheet_id,
     }))
   );
+
+  // One entry per engineer: { user_id, engineer_name, timesheet_ids, rows }
+  const owedAfterPayment = [...new Set(additionalTimesheets.map(ts => ts.user_id))].map(userId => {
+    const timesheets = additionalTimesheets.filter(ts => ts.user_id === userId);
+    const idsOfType = (type) => timesheets.filter(ts => ts.project_type === type).map(ts => ts.timesheet_id);
+    const [{ start, end }] = timesheets.filter(ts => ts.project_type !== 'hourly').concat({ start: period_start, end: period_end });
+    const rows = [
+      ...timesheets.filter(ts => ts.project_type === 'hourly')
+        .flatMap(ts => hourlyQuery(ts.start, ts.end, [userId], false, false, [ts.timesheet_id])),
+      ...fixedMonthlyQuery(start, end, [userId], false, false, idsOfType('fixed_monthly')),
+      ...fixedPriceQuery(start, end, [userId], false, false, idsOfType('fixed_price')),
+      ...pieceRateQuery(start, end, [userId], false, false, idsOfType('piece_rate')),
+    ].map(row => ({ ...row, owed_after_payment: true }));
+    return { user_id: userId, engineer_name: rows[0]?.engineer_name, timesheet_ids: timesheets.map(ts => ts.timesheet_id), rows };
+  }).filter(owed => owed.rows.length > 0);
 
   const timesheetData = [...hourlyData, ...fixedMonthlyData, ...fixedPriceData, ...pieceRateData, ...carryForwardData];
 
@@ -5474,15 +5503,25 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
 
   // Check which engineers have already been paid for this period
   const paidForPeriod = db.prepare(`
-    SELECT ep.id as payment_id, ep.user_id, ep.amount, ep.payment_date, u.name as engineer_name, u.engineer_id
+    SELECT ep.id as payment_id, ep.user_id, ep.amount, ep.payment_date, ep.covered_timesheet_ids,
+      u.name as engineer_name, u.engineer_id
     FROM engineer_payments ep
     JOIN users u ON u.id = ep.user_id
     WHERE ep.payment_type = 'payroll'
       AND ep.period_start = ? AND ep.period_end = ?
-  `).all(period_start, period_end);
+  `).all(period_start, period_end).map(({ covered_timesheet_ids: coveredIds, ...payment }) => {
+    // Undoing a delayed engineer's payment needs the month it covered, not the pay month
+    const workRange = delayMap[payment.user_id] ? additionalPay.getWorkRange(period_start, period_end, delayMap[payment.user_id]) : null;
+    return {
+      ...payment,
+      timesheet_ids: additionalPay.parseCoveredIds({ covered_timesheet_ids: coveredIds }),
+      pay_period_start: workRange ? workRange.start : null,
+      pay_period_end: workRange ? workRange.end : null,
+    };
+  });
 
   // Add pay_period_label for delayed engineers
-  for (const d of [...data, ...lateTimesheets]) {
+  for (const d of [...data, ...lateTimesheets, ...owedAfterPayment.flatMap(owed => owed.rows)]) {
     if (d.pay_delay_months > 0) {
       const { start, end } = getShiftedMonthRange(period_start, d.pay_delay_months);
       d.pay_period_start = start;
@@ -5508,7 +5547,7 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   }
 
   // Get detail breakdown for already-paid engineers (for the popup)
-  const paidUserIds = paidForPeriod.map(p => p.user_id);
+  const paidUserIds = [...new Set(paidForPeriod.map(p => p.user_id))];
   let paidData = [];
   if (paidUserIds.length > 0) {
     const normalPaidIds = paidUserIds.filter(id => !delayMap[id]);
@@ -5549,9 +5588,12 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
   // Engineers paid 12 times a calendar year: their December pay waits for the January payroll
   const held = decemberHold.applyDecemberHold(db, { periodStart: period_start, periodEnd: period_end, data, lateTimesheets });
 
+  const additional = decemberHold.holdAdditionalPay(db, { periodStart: period_start, periodEnd: period_end, owedAfterPayment });
+
   res.json({
     data: held.data, paidData, holidays, unclearedAdvances, pendingAdjustments, paidForPeriod, bankSplits, carryForward,
-    lateTimesheets: held.lateTimesheets, heldForJanuary: held.heldForJanuary,
+    lateTimesheets: held.lateTimesheets, heldForJanuary: [...held.heldForJanuary, ...additional.heldForJanuary],
+    owedAfterPayment: additional.owedAfterPayment,
   });
 });
 
@@ -7880,6 +7922,15 @@ app.post('/api/engineer-payments', auth, adminOnly, lockClosedYear.engineerPayme
     return res.status(400).json({ error: 'user_id, amount, payment_date, and payment_type are required' });
   }
   const db = getDb();
+  // A second payment for a period already paid lists the timesheets it pays
+  if (req.body.timesheet_ids !== undefined) {
+    try {
+      return res.json({ success: true, id: additionalPay.recordAdditionalPayment(db, req.body, req.body.timesheet_ids) });
+    } catch (error) {
+      if (error instanceof additionalPay.AdditionalPayError) return res.status(400).json({ error: error.message });
+      throw error;
+    }
+  }
   const result = db.prepare(
     'INSERT INTO engineer_payments (user_id, amount, payment_date, payment_type, period_start, period_end, reference_number, payment_method, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(user_id, amount, payment_date, payment_type, period_start || null, period_end || null, reference_number || null, payment_method || null, notes || null);
@@ -7978,11 +8029,14 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
     return res.status(400).json({ error: 'user_id, period_start, and period_end are required' });
   }
   const db = getDb();
+  // Timesheets paid by a separate additional payment stay paid
+  const keepPaidIds = additionalPay.getCoveredTimesheetIds(db, user_id);
+  const keepPaidFilter = keepPaidIds.length > 0 ? `AND id NOT IN (${keepPaidIds.join(',')})` : '';
 
   // Clear paid_date on hourly/fixed_monthly timesheets (by entry_date overlap)
   const r1 = db.prepare(`
     UPDATE timesheets SET paid_date = NULL
-    WHERE user_id = ? AND paid_date IS NOT NULL
+    WHERE user_id = ? AND paid_date IS NOT NULL ${keepPaidFilter}
     AND id IN (
       SELECT DISTINCT ts.id FROM timesheets ts
       JOIN timesheet_entries te ON te.timesheet_id = ts.id
@@ -7994,7 +8048,7 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
   // Clear paid_date on fixed_price/piece_rate timesheets (by week_ending in period)
   const r2 = db.prepare(`
     UPDATE timesheets SET paid_date = NULL
-    WHERE user_id = ? AND paid_date IS NOT NULL
+    WHERE user_id = ? AND paid_date IS NOT NULL ${keepPaidFilter}
     AND week_ending BETWEEN ? AND ?
     AND project_id IN (SELECT id FROM projects WHERE project_type IN ('fixed_price', 'piece_rate'))
   `).run(user_id, period_start, period_end);
@@ -8002,7 +8056,7 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
   // Clear paid_date on fixed_monthly timesheets without entries
   const r3 = db.prepare(`
     UPDATE timesheets SET paid_date = NULL
-    WHERE user_id = ? AND paid_date IS NOT NULL
+    WHERE user_id = ? AND paid_date IS NOT NULL ${keepPaidFilter}
     AND project_id IN (SELECT id FROM projects WHERE project_type = 'fixed_monthly')
     AND (
       week_ending BETWEEN ? AND ?
@@ -8025,13 +8079,14 @@ app.post('/api/timesheets/unmark-paid', auth, adminOnly, lockClosedYear.markPaid
           JOIN projects p ON p.id = ts.project_id
           WHERE ts.user_id = ? AND ts.paid_date IS NOT NULL AND p.project_type = 'hourly'
           AND te.entry_date BETWEEN ? AND ? AND te.hours > 0
-        )
+        ) ${keepPaidFilter}
       `).run(user_id, gap.start, gap.end).changes;
     }
     // Late timesheets that payment stamped: still late by the other payrolls, paid on or after its date
     if (req.body.payment_date) {
       const lateIds = findLateTimesheets(db, req.body.report_period_start || period_start,
-        { userId: user_id, paidSince: req.body.payment_date }).map(late => late.timesheet_id);
+        { userId: user_id, paidSince: req.body.payment_date }).map(late => late.timesheet_id)
+        .filter(id => !keepPaidIds.includes(id));
       if (lateIds.length > 0) {
         carriedCleared += db.prepare(`UPDATE timesheets SET paid_date = NULL WHERE id IN (${lateIds.map(() => '?').join(',')})`)
           .run(...lateIds).changes;
@@ -8119,7 +8174,7 @@ app.delete('/api/engineer-payments/:id', auth, adminOnly, lockClosedYear.enginee
   const db = getDb();
   const payment = db.prepare('SELECT * FROM engineer_payments WHERE id = ?').get(req.params.id);
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
-  db.prepare('DELETE FROM engineer_payments WHERE id = ?').run(req.params.id);
+  additionalPay.deletePayment(db, payment);
   res.json({ success: true });
 });
 
@@ -8989,8 +9044,8 @@ app.post('/api/restore', auth, adminOnly, (req, res) => {
 
       if (backup.data.engineer_payments) {
         for (const ep of backup.data.engineer_payments) {
-          db.prepare('INSERT INTO engineer_payments (id, user_id, amount, payment_date, payment_type, period_start, period_end, reference_number, payment_method, notes, cleared, cleared_payroll_period, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-            ep.id, ep.user_id, ep.amount, ep.payment_date, ep.payment_type, ep.period_start, ep.period_end, ep.reference_number, ep.payment_method, ep.notes, ep.cleared || 0, ep.cleared_payroll_period || null, ep.created_at
+          db.prepare('INSERT INTO engineer_payments (id, user_id, amount, payment_date, payment_type, period_start, period_end, reference_number, payment_method, notes, cleared, cleared_payroll_period, created_at, covered_timesheet_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+            ep.id, ep.user_id, ep.amount, ep.payment_date, ep.payment_type, ep.period_start, ep.period_end, ep.reference_number, ep.payment_method, ep.notes, ep.cleared || 0, ep.cleared_payroll_period || null, ep.created_at, ep.covered_timesheet_ids || null
           );
         }
       }

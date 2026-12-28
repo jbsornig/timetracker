@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const Database = require('better-sqlite3');
-const { addColumn, isDecemberPeriod, splitHeldRows, applyDecemberHold } = require('./december-hold');
+const { addColumn, isDecemberPeriod, splitHeldRows, applyDecemberHold, holdAdditionalPay } = require('./december-hold');
 
 function makeDb() {
   const db = new Database(':memory:');
@@ -57,4 +57,13 @@ test('applyDecemberHold: other months are unchanged', () => {
   });
   assert.strictEqual(result.data, data);
   assert.deepStrictEqual(result.heldForJanuary, []);
+});
+
+test('holdAdditionalPay: pay owed after a December payment waits for January too', () => {
+  const owedAfterPayment = [{ user_id: 1, rows: [{ user_id: 1, total_pay: 5 }] }, { user_id: 2, rows: [{ user_id: 2, total_pay: 7 }] }];
+  const december = holdAdditionalPay(makeDb(), { periodStart: '2026-12-01', periodEnd: '2026-12-31', owedAfterPayment });
+  assert.deepStrictEqual(december.owedAfterPayment.map((o) => o.user_id), [2]);
+  assert.deepStrictEqual(december.heldForJanuary, [{ user_id: 1, total_pay: 5 }]);
+  const november = holdAdditionalPay(makeDb(), { periodStart: '2026-11-01', periodEnd: '2026-11-30', owedAfterPayment });
+  assert.strictEqual(november.owedAfterPayment, owedAfterPayment);
 });

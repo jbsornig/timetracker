@@ -40,7 +40,7 @@ function getPayrollsByUser(db, userId) {
   const payrolls = db.prepare(`
     SELECT user_id, period_start, period_end, created_at FROM engineer_payments
     WHERE payment_type = 'payroll' AND period_start IS NOT NULL AND period_end IS NOT NULL
-      AND created_at IS NOT NULL AND (? IS NULL OR user_id = ?)
+      AND covered_timesheet_ids IS NULL AND created_at IS NOT NULL AND (? IS NULL OR user_id = ?)
   `).all(userId, userId);
   return payrolls.reduce((byUser, payroll) =>
     byUser.set(payroll.user_id, [...(byUser.get(payroll.user_id) || []), payroll]), new Map());

@@ -53,7 +53,8 @@ function getPaymentAnchors(db, userId = null) {
   return db.prepare(`
     SELECT u.id AS user_id, COALESCE(u.pay_delay_months, 0) AS delay_months,
       (SELECT MAX(period_end) FROM engineer_payments
-        WHERE user_id = u.id AND payment_type = 'payroll' AND period_end IS NOT NULL) AS last_payroll_end,
+        WHERE user_id = u.id AND payment_type = 'payroll' AND period_end IS NOT NULL
+          AND covered_timesheet_ids IS NULL) AS last_payroll_end,
       (SELECT MIN(period_start) FROM engineer_payments
         WHERE user_id = u.id AND payment_type = 'advance' AND period_start IS NOT NULL) AS first_advance_start
     FROM users u

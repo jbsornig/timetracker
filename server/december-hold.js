@@ -40,4 +40,11 @@ function applyDecemberHold(db, { periodStart, periodEnd, data, lateTimesheets })
   return { data: pay.kept, lateTimesheets: late.kept, heldForJanuary: [...pay.held, ...late.held] };
 }
 
-module.exports = { addColumn, isDecemberPeriod, splitHeldRows, applyDecemberHold };
+// Pay owed on top of a December payment already recorded waits for January the same way
+function holdAdditionalPay(db, { periodStart, periodEnd, owedAfterPayment }) {
+  if (!isDecemberPeriod(periodStart, periodEnd)) return { owedAfterPayment, heldForJanuary: [] };
+  const { kept, held } = splitHeldRows(owedAfterPayment, getHeldUserIds(db));
+  return { owedAfterPayment: kept, heldForJanuary: held.flatMap((owed) => owed.rows) };
+}
+
+module.exports = { addColumn, isDecemberPeriod, splitHeldRows, applyDecemberHold, holdAdditionalPay };

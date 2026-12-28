@@ -12,7 +12,7 @@ function makeDb() {
       approved_at TEXT, paid_date TEXT);
     CREATE TABLE timesheet_entries (id INTEGER PRIMARY KEY, timesheet_id INTEGER, entry_date TEXT, hours REAL);
     CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL, payment_date TEXT,
-      payment_type TEXT, period_start TEXT, period_end TEXT, created_at TEXT);
+      payment_type TEXT, period_start TEXT, period_end TEXT, created_at TEXT, covered_timesheet_ids TEXT);
     INSERT INTO users (id, name, pay_delay_months) VALUES (1, 'Sam', 0), (2, 'Month Behind', 1);
     INSERT INTO projects VALUES (1, 'Hourly job', 'hourly'), (2, 'Fixed job', 'fixed_price');
   `);

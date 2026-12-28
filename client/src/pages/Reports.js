@@ -7,6 +7,7 @@ import PastDueStatements from '../components/PastDueStatements';
 import { getLocalToday } from '../local-date';
 import LateTimesheetsPanel from '../components/LateTimesheetsPanel';
 import { addIncludedLateRows, toggleLateTimesheet } from '../late-timesheets';
+import { buildPayrollSummary, getRegularPaidUserIds, isPayable } from '../payroll-summary';
 import TaxNameCell from '../components/TaxNameCell';
 import PoChargesSection from '../components/PoChargesSection';
 
@@ -17,6 +18,10 @@ function formatCarryRange(start, end) {
 }
 
 // A timesheet approved after the payroll that covered its dates had already run
+function formatTimesheetIds(ids) {
+  return `timesheet${ids.length === 1 ? '' : 's'} ${ids.map(id => `#${id}`).join(', ')}`;
+}
+
 function formatLateTimesheet(timesheetId, start, end) {
   return `late timesheet #${timesheetId} (${formatCarryRange(start, end)})`;
 }
@@ -95,6 +100,7 @@ export default function Reports() {
   const [lateTimesheets, setLateTimesheets] = useState([]);
   const [heldForJanuary, setHeldForJanuary] = useState([]);
   const [includedLateIds, setIncludedLateIds] = useState([]);
+  const [owedAfterPayment, setOwedAfterPayment] = useState([]);
   const [lateBusyId, setLateBusyId] = useState(null);
   const [payrollHolidays, setPayrollHolidays] = useState([]);
   const [budgetData, setBudgetData] = useState([]);
@@ -226,6 +232,8 @@ export default function Reports() {
       setLateTimesheets(response.lateTimesheets || []);
       setHeldForJanuary(response.heldForJanuary || []);
       setIncludedLateIds([]);
+      setOwedAfterPayment(response.owedAfterPayment || []);
+      setPaidSelections({});
       setPayrollHolidays(response.holidays || []);
       setUnclearedAdvances(response.unclearedAdvances || []);
       setPendingAdjustments(response.pendingAdjustments || []);
@@ -566,7 +574,8 @@ export default function Reports() {
     payrollSummary.forEach(row => {
       if (row.gross_pay > 0 || row.advance_deduction > 0) {
         selections[row.engineer_name] = {
-          selected: row.total_pay > 0,
+          // Pay still owed after a payment goes in only if it was ticked on the report
+          selected: row.total_pay > 0 && (!row.owed_timesheet_ids || !!paidSelections[row.engineer_name]),
           amount: row.total_pay,
           defaultAmount: row.total_pay,
           grossPay: row.gross_pay,
@@ -630,7 +639,7 @@ export default function Reports() {
   };
 
   const handleMarkAsPaid = async () => {
-    const selected = payrollSummary.filter(r => paidSelections[r.engineer_name]);
+    const selected = payrollSummary.filter(r => !r.is_paid && paidSelections[r.engineer_name]);
     if (selected.length === 0) {
       alert('Please select at least one engineer to mark as paid.');
       return;
@@ -652,24 +661,29 @@ export default function Reports() {
             payment_method: 'ACH',
             reference_number: null,
             notes: [
-              `Payroll for ${dateRange.period_start} to ${dateRange.period_end}`,
+              `${row.owed_timesheet_ids ? 'Second payroll' : 'Payroll'} for ${dateRange.period_start} to ${dateRange.period_end}`,
+              row.owed_timesheet_ids ? `for ${formatTimesheetIds(row.owed_timesheet_ids)}` : null,
               row.carry_start ? `plus hours owed from ${row.carry_start} to ${row.carry_end}` : null,
               row.late_timesheet_ids ? `plus late timesheet ${row.late_timesheet_ids.map(id => `#${id}`).join(', ')}` : null,
-            ].filter(Boolean).join(', ')
+            ].filter(Boolean).join(', '),
+            ...(row.owed_timesheet_ids && { timesheet_ids: row.owed_timesheet_ids })
           }
         });
         // Mark timesheets as paid for this engineer/period
         // For delayed engineers, use their actual work period (shifted dates)
         const markStart = row.pay_period_start || dateRange.period_start;
         const markEnd = row.pay_period_end || dateRange.period_end;
-        await apiFetch('/timesheets/mark-paid', {
-          method: 'POST',
-          body: {
-            user_id: row.user_id,
-            period_start: markStart,
-            period_end: markEnd
-          }
-        });
+        // (a second payment marks its own timesheets when it is recorded)
+        if (!row.owed_timesheet_ids) {
+          await apiFetch('/timesheets/mark-paid', {
+            method: 'POST',
+            body: {
+              user_id: row.user_id,
+              period_start: markStart,
+              period_end: markEnd
+            }
+          });
+        }
         // Hours carried forward from before this period were paid too
         if (row.carry_start) {
           await apiFetch('/timesheets/mark-paid', {
@@ -738,10 +752,44 @@ export default function Reports() {
     }
   };
 
+  // Owed after the period was paid, but the admin knows it was covered some other way
+  const handleMarkOwedAlreadyPaid = async (row) => {
+    const message = `Mark ${formatTimesheetIds(row.owed_timesheet_ids)} for ${row.engineer_name} (${formatCurrency(row.gross_pay)}) as already paid?\n\n` +
+      'Only do this if it was covered by another payment. No payment is recorded, and it will stop showing as owed.';
+    if (!window.confirm(message)) return;
+    setMarkingPaid(true);
+    try {
+      await apiFetch('/timesheets/mark-paid', {
+        method: 'POST',
+        body: {
+          user_id: row.user_id,
+          period_start: dateRange.period_start,
+          period_end: dateRange.period_end,
+          paid_date: getLocalToday(),
+          timesheet_ids: row.owed_timesheet_ids
+        }
+      });
+      await loadPayrollData();
+    } catch (e) {
+      alert(`Could not mark ${formatTimesheetIds(row.owed_timesheet_ids)} as paid: ${e.message}`);
+    } finally {
+      setMarkingPaid(false);
+    }
+  };
+
   const handleUndoPayment = async (row) => {
-    if (!window.confirm(`Undo payment for ${row.engineer_name}?\n\nThis will delete the payment record and unmark their timesheets so they appear unpaid again.`)) return;
+    const isSecondPayment = row.paid_timesheet_ids.length > 0;
+    const effect = isSecondPayment
+      ? `This will delete the payment record and make ${formatTimesheetIds(row.paid_timesheet_ids)} unpaid again. Their other payment is not changed.`
+      : 'This will delete the payment record and unmark their timesheets so they appear unpaid again.';
+    if (!window.confirm(`Undo the ${formatCurrency(row.paid_amount)} payment for ${row.engineer_name}?\n\n${effect}`)) return;
     try {
       await apiFetch(`/engineer-payments/${row.payment_id}`, { method: 'DELETE' });
+      // Deleting a second payment already makes its own timesheets unpaid
+      if (isSecondPayment) {
+        await loadPayrollData();
+        return;
+      }
       const unmarkStart = row.pay_period_start || dateRange.period_start;
       const unmarkEnd = row.pay_period_end || dateRange.period_end;
       await apiFetch('/timesheets/unmark-paid', {
@@ -769,114 +817,28 @@ export default function Reports() {
     setInvoicedDateRange({ period_start: option.start, period_end: option.end });
   };
 
-  // Group advances by engineer
-  const advancesByEngineer = unclearedAdvances.reduce((acc, adv) => {
-    if (!acc[adv.engineer_name]) acc[adv.engineer_name] = { total: 0, items: [] };
-    acc[adv.engineer_name].total += adv.amount;
-    acc[adv.engineer_name].items.push(adv);
-    return acc;
-  }, {});
+  // Engineers whose regular payroll for this period is recorded
+  const alreadyPaidUserIds = getRegularPaidUserIds(paidForPeriod);
 
-  // Group pending adjustments by engineer
-  const adjustmentsByEngineer = pendingAdjustments.reduce((acc, adj) => {
-    if (!acc[adj.engineer_name]) acc[adj.engineer_name] = { total: 0, items: [] };
-    acc[adj.engineer_name].total += Math.abs(adj.amount);
-    acc[adj.engineer_name].items.push(adj);
-    return acc;
-  }, {});
+  // Report rows, any late timesheets ticked "Add to this payroll", and timesheets left out of
+  // a payment already made for this period
+  const regularRows = addIncludedLateRows(payrollData, lateTimesheets, includedLateIds, alreadyPaidUserIds);
+  const payrollRows = [...regularRows, ...owedAfterPayment.flatMap(owed => owed.rows)];
+  const isRowPaid = (row) => alreadyPaidUserIds.has(row.user_id) && !row.owed_after_payment;
 
-  // Group payroll by engineer for summary
-  // Report rows plus any late timesheets ticked "Add to this payroll"
-  const paidUserIdsForLate = new Set(paidForPeriod.map(p => p.user_id));
-  const payrollRows = addIncludedLateRows(payrollData, lateTimesheets, includedLateIds, paidUserIdsForLate);
-
-  const payrollByEngineer = payrollRows.reduce((acc, row) => {
-    const key = row.engineer_name;
-    if (!acc[key]) {
-      acc[key] = { engineer_name: row.engineer_name, engineer_id: row.engineer_id, user_id: row.user_id, total_hours: 0, gross_pay: 0, total_pay: 0, holiday_hours: 0, holiday_pay: 0, advance_deduction: 0, pay_delay_months: row.pay_delay_months || 0, pay_period_label: row.pay_period_label || null, pay_period_start: row.pay_period_start || null, pay_period_end: row.pay_period_end || null };
-    }
-    if (row.late_timesheet_id) {
-      acc[key].late_timesheet_ids = [...(acc[key].late_timesheet_ids || []), row.late_timesheet_id];
-      acc[key].late_hours = (acc[key].late_hours || 0) + (row.total_hours || 0);
-      acc[key].late_pay = (acc[key].late_pay || 0) + (row.total_pay || 0);
-    } else if (row.is_carry_forward) {
-      acc[key].carry_hours = (acc[key].carry_hours || 0) + (row.total_hours || 0);
-      acc[key].carry_pay = (acc[key].carry_pay || 0) + (row.total_pay || 0);
-      acc[key].carry_start = row.carry_start;
-      acc[key].carry_end = row.carry_end;
-    }
-    if (row.is_holiday_pay) {
-      acc[key].holiday_hours += row.total_hours || 0;
-      acc[key].holiday_pay += row.total_pay || 0;
-    } else {
-      acc[key].total_hours += row.total_hours || 0;
-    }
-    acc[key].gross_pay += row.total_pay || 0;
-    return acc;
-  }, {});
-
-  // Apply advance deductions and pending adjustments to summary
-  for (const row of Object.values(payrollByEngineer)) {
-    const advances = advancesByEngineer[row.engineer_name];
-    const adjustments = adjustmentsByEngineer[row.engineer_name];
-    row.advance_deduction = advances ? advances.total : 0;
-    row.adjustment_deduction = adjustments ? adjustments.total : 0;
-    row.total_pay = Math.max(0, row.gross_pay - row.advance_deduction - row.adjustment_deduction);
-  }
-
-  // Handle paid engineers: zero out amounts for those already paid, add missing ones
-  const paidUserIds = new Set(paidForPeriod.map(p => p.user_id));
-  for (const paid of paidForPeriod) {
-    const existing = Object.values(payrollByEngineer).find(r => r.user_id === paid.user_id);
-    if (existing) {
-      existing.gross_pay = 0;
-      existing.total_pay = 0;
-      existing.total_hours = 0;
-      existing.holiday_hours = 0;
-      existing.holiday_pay = 0;
-      existing.advance_deduction = 0;
-      existing.adjustment_deduction = 0;
-      existing.paid_amount = paid.amount;
-      existing.payment_id = paid.payment_id;
-      existing.paid_payment_date = paid.payment_date;
-    } else {
-      payrollByEngineer[paid.engineer_name] = {
-        engineer_name: paid.engineer_name,
-        engineer_id: paid.engineer_id,
-        user_id: paid.user_id,
-        total_hours: 0,
-        gross_pay: 0,
-        total_pay: 0,
-        holiday_hours: 0,
-        holiday_pay: 0,
-        advance_deduction: 0,
-        adjustment_deduction: 0,
-        paid_amount: paid.amount,
-        payment_id: paid.payment_id,
-        paid_payment_date: paid.payment_date,
-        pay_delay_months: 0,
-        pay_period_label: null,
-        pay_period_start: null,
-        pay_period_end: null
-      };
-    }
-  }
-
-  const payrollSummary = Object.values(payrollByEngineer);
-
-  // Set of user_ids already paid for this period
-  const alreadyPaidUserIds = new Set(paidForPeriod.map(p => p.user_id));
+  const payrollSummary = buildPayrollSummary({
+    payrollRows: regularRows, paidForPeriod, owedAfterPayment, unclearedAdvances, pendingAdjustments,
+  });
 
   const hasAnyAdvances = unclearedAdvances.length > 0;
   const hasAnyAdjustments = pendingAdjustments.length > 0;
   const totalAdvanceDeductions = payrollSummary.reduce((s, r) => s + r.advance_deduction, 0);
-  const unpaidBilled = payrollRows.filter(r => !paidUserIds.has(r.user_id)).reduce((s, r) => s + (r.total_billed || 0), 0);
+  const unpaidBilled = payrollRows.filter(r => !isRowPaid(r)).reduce((s, r) => s + (r.total_billed || 0), 0);
   const paidBilled = paidDetailData.reduce((s, r) => s + (r.total_billed || 0), 0);
   const billedTotal = unpaidBilled + paidBilled;
   const payrollTotals = payrollSummary.reduce(
     (acc, row) => {
-      const isPaid = alreadyPaidUserIds.has(row.user_id);
-      const displayGross = isPaid && row.paid_amount ? row.paid_amount : (row.gross_pay || 0);
+      const displayGross = row.is_paid && row.paid_amount ? row.paid_amount : (row.gross_pay || 0);
       return {
         hours: acc.hours + (row.total_hours || 0),
         holidayHours: acc.holidayHours + (row.holiday_hours || 0),
@@ -1280,7 +1242,7 @@ export default function Reports() {
               <LateTimesheetsPanel
                 lateRows={lateTimesheets}
                 includedIds={includedLateIds}
-                paidUserIds={paidUserIdsForLate}
+                paidUserIds={alreadyPaidUserIds}
                 onToggle={(timesheetId) => setIncludedLateIds(toggleLateTimesheet(includedLateIds, timesheetId))}
                 onMarkAlreadyPaid={handleMarkLateAlreadyPaid}
                 busyId={lateBusyId}
@@ -1336,10 +1298,10 @@ export default function Reports() {
                       <tr>
                         <th className="no-print" style={{ width: 30 }}>
                           <input type="checkbox"
-                            checked={payrollSummary.length > 0 && payrollSummary.filter(r => (r.total_pay > 0 || r.advance_deduction > 0) && !alreadyPaidUserIds.has(r.user_id)).every(r => paidSelections[r.engineer_name])}
+                            checked={payrollSummary.some(isPayable) && payrollSummary.filter(isPayable).every(r => paidSelections[r.engineer_name])}
                             onChange={(e) => {
                               const next = {};
-                              if (e.target.checked) payrollSummary.forEach(r => { if ((r.total_pay > 0 || r.advance_deduction > 0) && !alreadyPaidUserIds.has(r.user_id)) next[r.engineer_name] = true; });
+                              if (e.target.checked) payrollSummary.filter(isPayable).forEach(r => { next[r.engineer_name] = true; });
                               setPaidSelections(next);
                             }}
                           />
@@ -1355,14 +1317,14 @@ export default function Reports() {
                       </tr>
                     </thead>
                     <tbody>
-                      {payrollSummary.map((row, idx) => {
-                        const isPaid = alreadyPaidUserIds.has(row.user_id);
+                      {payrollSummary.map((row) => {
+                        const isPaid = row.is_paid;
                         return (
-                        <tr key={idx} style={isPaid ? { opacity: 0.5 } : undefined}>
+                        <tr key={row.key} style={isPaid ? { opacity: 0.5 } : undefined}>
                           <td className="no-print">
                             <input type="checkbox"
-                              checked={!!paidSelections[row.engineer_name]}
-                              disabled={(row.total_pay <= 0 && row.advance_deduction <= 0) || isPaid}
+                              checked={!isPaid && !!paidSelections[row.engineer_name]}
+                              disabled={!isPayable(row)}
                               onChange={(e) => setPaidSelections({ ...paidSelections, [row.engineer_name]: e.target.checked })}
                             />
                           </td>
@@ -1376,6 +1338,25 @@ export default function Reports() {
                                   onClick={() => handleUndoPayment(row)}
                                   style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', background: '#fef2f2', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: 4, cursor: 'pointer' }}
                                 >Undo</button>
+                              </>
+                            )}
+                            {isPaid && row.paid_timesheet_ids.length > 0 && (
+                              <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>
+                                Second payment, for {formatTimesheetIds(row.paid_timesheet_ids)}
+                              </div>
+                            )}
+                            {row.owed_timesheet_ids && (
+                              <>
+                                <span style={{ marginLeft: 8, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '2px 6px', borderRadius: 4, whiteSpace: 'nowrap' }}>STILL OWED</span>
+                                <button
+                                  className="no-print"
+                                  onClick={() => handleMarkOwedAlreadyPaid(row)}
+                                  disabled={markingPaid}
+                                  style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1', borderRadius: 4, cursor: 'pointer' }}
+                                >Already paid</button>
+                                <div style={{ fontSize: 10, color: '#b45309', marginTop: 2 }}>
+                                  Not in the payment already made: {formatTimesheetIds(row.owed_timesheet_ids)}
+                                </div>
                               </>
                             )}
                             {row.pay_delay_months > 0 && (
@@ -1440,19 +1421,19 @@ export default function Reports() {
                   const unpaidDetails = payrollRows.filter(r => r.engineer_name === payrollDetailEngineer);
                   const paidDetails = paidDetailData.filter(r => r.engineer_name === payrollDetailEngineer);
                   const details = [...unpaidDetails, ...paidDetails];
-                  const summary = payrollSummary.find(r => r.engineer_name === payrollDetailEngineer);
-                  const paidRecord = paidForPeriod.find(p => p.engineer_name === payrollDetailEngineer);
+                  const summary = payrollSummary.find(r => !r.is_paid && r.engineer_name === payrollDetailEngineer);
+                  const paidRecords = paidForPeriod.filter(p => p.engineer_name === payrollDetailEngineer);
                   return (
                     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setPayrollDetailEngineer(null)}>
                       <div style={{ background: 'var(--bg)', borderRadius: 12, padding: 24, maxWidth: 800, width: '90%', maxHeight: '80vh', overflow: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }} onClick={e => e.stopPropagation()}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                           <div>
                             <h3 style={{ margin: 0, fontSize: 18 }}>Pay Breakdown: {payrollDetailEngineer}</h3>
-                            {paidRecord && (
-                              <div style={{ fontSize: 13, color: '#16a34a', marginTop: 4 }}>
+                            {paidRecords.map(paidRecord => (
+                              <div key={paidRecord.payment_id} style={{ fontSize: 13, color: '#16a34a', marginTop: 4 }}>
                                 Paid {formatCurrency(paidRecord.amount)} on {formatDate(paidRecord.payment_date)}
                               </div>
-                            )}
+                            ))}
                           </div>
                           <button onClick={() => setPayrollDetailEngineer(null)} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: 'var(--text-secondary)', padding: '4px 8px' }}>&times;</button>
                         </div>
@@ -1483,6 +1464,7 @@ export default function Reports() {
                                 <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
                                   <td style={{ padding: '8px 6px', fontSize: 13 }}>
                                     {d.project_name}
+                                    {d.owed_after_payment && <div style={{ fontSize: 11, color: '#b45309' }}>Still owed</div>}
                                     {d.is_carry_forward && (
                                       <div style={{ fontSize: 11, color: '#b45309' }}>
                                         {d.late_timesheet_id
@@ -1566,7 +1548,7 @@ export default function Reports() {
                 })()}
 
                 {Object.values(paidSelections).some(v => v) && (() => {
-                  const selectedEngineers = payrollSummary.filter(r => paidSelections[r.engineer_name]);
+                  const selectedEngineers = payrollSummary.filter(r => !r.is_paid && paidSelections[r.engineer_name]);
                   const selectedTotal = selectedEngineers.reduce((sum, r) => sum + r.total_pay, 0);
                   const hasSplits = selectedEngineers.some(r => bankSplits[r.user_id]);
                   return (
@@ -1639,7 +1621,7 @@ export default function Reports() {
                       const isPieceRate = row.pay_type === 'piece_rate';
                       const isFixedMonthly = row.pay_type === 'fixed_monthly';
                       const isHoliday = row.is_holiday_pay;
-                      const isPaidRow = alreadyPaidUserIds.has(row.user_id);
+                      const isPaidRow = idx >= payrollRows.length || isRowPaid(row);
                       const rowBg = isHoliday ? { background: '#eff6ff' } : (isFixed || isFixedMonthly || isPieceRate) ? { background: '#fefce8' } : undefined;
                       return (
                         <tr key={idx} style={{ ...rowBg, ...(isPaidRow ? { opacity: 0.5 } : {}) }}>
@@ -1654,6 +1636,9 @@ export default function Reports() {
                                 {isFixed && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Fixed Price)</span>}
                                 {isPieceRate && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Piece Rate)</span>}
                                 {isFixedMonthly && <span style={{ marginLeft: 6, fontSize: 11, color: '#92400e', fontWeight: 500 }}>(Monthly)</span>}
+                                {row.owed_after_payment && (
+                                  <span style={{ marginLeft: 6, fontSize: 11, color: '#b45309', fontWeight: 500 }}>(still owed)</span>
+                                )}
                                 {row.is_carry_forward && (
                                   <span style={{ marginLeft: 6, fontSize: 11, color: '#b45309', fontWeight: 500 }}>
                                     (owed from {row.late_timesheet_id
