@@ -87,6 +87,7 @@ export default function Projects() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [importingPo, setImportingPo] = useState(false);
+  const [importWarning, setImportWarning] = useState('');
   const [poLines, setPoLines] = useState([]);
   const [poLineForm, setPoLineForm] = useState({ line_number: '', description: '', engineer_id: '', edi_uom: 'HR', edi_po_quantity: '', edi_unit_price: '', po_line_amount: '' });
   const [showAddPoLine, setShowAddPoLine] = useState(false);
@@ -137,6 +138,7 @@ export default function Projects() {
     setContacts([]);
     setPoLines([]);
     setError('');
+    setImportWarning('');
     setModal('add');
   };
 
@@ -166,6 +168,7 @@ export default function Projects() {
       invoice_cc_emails: project.invoice_cc_emails || '',
     });
     setError('');
+    setImportWarning('');
     if (project.customer_id) {
       await loadContacts(project.customer_id);
     }
@@ -218,6 +221,7 @@ export default function Projects() {
     if (!file) return;
     setImportingPo(true);
     setError('');
+    setImportWarning('');
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -232,6 +236,7 @@ export default function Projects() {
         throw new Error(err.error || 'Failed to parse PO');
       }
       const data = await resp.json();
+      setImportWarning(data.import_warning || '');
 
       // Build project name: "PO 62147937 - Description"
       const poNum = data.po_number || '';
@@ -948,6 +953,7 @@ export default function Projects() {
                 <span style={{ fontSize: 13, color: '#4b5563' }}>Upload a PO PDF to auto-fill project fields</span>
               </div>
             )}
+            {importWarning && <div className="alert alert-warning" role="alert"><strong>Check this import.</strong> {importWarning}</div>}
             <div className="form-row">
               <div className="form-group">
                 <label className="form-label">PO Number</label>
