@@ -30,6 +30,9 @@ export async function apiFetch(path, opts = {}) {
     }
   }
 
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) {
+    // requiresForce: the server wants the person to confirm first (see confirm-force.js)
+    throw Object.assign(new Error(data.error || 'Request failed'), { requiresForce: Boolean(data.requires_force) });
+  }
   return data;
 }

@@ -9,6 +9,7 @@ import InvoiceEmailModal from '../components/InvoiceEmailModal';
 import ClassicInvoice from '../components/ClassicInvoice';
 import ReadyInvoiceDetailModal from '../components/ReadyInvoiceDetailModal';
 import { getLocalToday } from '../local-date';
+import { sendWithConfirm } from '../confirm-force';
 
 // Piece-rate rows (including PO lines) bill a unit count at a unit price
 const isUnitItem = (item) => !!item.is_piece_rate && item.units !== undefined && !item.is_consolidated;
@@ -599,10 +600,11 @@ export default function Invoices() {
     setError('');
     try {
       const { po_line_quantities: lineQuantities, ...formFields } = generateForm;
-      const result = await apiFetch('/invoices/generate', {
+      const result = await sendWithConfirm(force => apiFetch('/invoices/generate', {
         method: 'POST',
-        body: { ...formFields, po_line_quantities: toPoLineQuantities(lineQuantities) },
-      });
+        body: { ...formFields, po_line_quantities: toPoLineQuantities(lineQuantities), force },
+      }), 'Create the invoice anyway?');
+      if (!result) return;
       setViewingInvoice(result);
       await loadData();
       setModal('view');
@@ -637,7 +639,7 @@ export default function Invoices() {
   const selectAllProjects = () => {
     const all = {};
     readyProjects.forEach(p => {
-      if (!p.over_budget) all[p.id] = true;
+      if (!p.over_budget && !p.duplicate_days?.length) all[p.id] = true;
     });
     setSelectedProjects(all);
   };
@@ -656,21 +658,24 @@ export default function Invoices() {
     setGeneratingBatch(true);
     setError('');
     let successCount = 0;
+    let skippedCount = 0;
     const errors = [];
 
     for (const projectId of projectIds) {
       const proj = readyProjects.find(p => String(p.id) === String(projectId));
       try {
-        await apiFetch('/invoices/generate', {
+        const created = await sendWithConfirm(force => apiFetch('/invoices/generate', {
           method: 'POST',
           body: {
             project_id: projectId,
             period_start: batchPeriod.start,
             period_end: batchPeriod.end,
-            notes: ''
+            notes: '',
+            force
           }
-        });
-        successCount++;
+        }), `${proj?.project_name || 'This project'}: create the invoice anyway? (Cancel skips it.)`);
+        if (created) successCount++;
+        else skippedCount++;
       } catch (e) {
         console.error(`Failed to generate invoice for project ${projectId}:`, e);
         errors.push(`${proj?.project_name || projectId}: ${e.message}`);
@@ -682,10 +687,11 @@ export default function Invoices() {
     setSelectedProjects({});
     setGeneratingBatch(false);
 
+    const skippedNote = skippedCount > 0 ? ` Skipped ${skippedCount} with a duplicate day.` : '';
     if (errors.length > 0) {
-      alert(`Generated ${successCount} invoice(s). ${errors.length} failed:\n\n${errors.join('\n')}`);
+      alert(`Generated ${successCount} invoice(s).${skippedNote} ${errors.length} failed:\n\n${errors.join('\n')}`);
     } else {
-      alert(`Successfully generated ${successCount} invoice(s).`);
+      alert(`Successfully generated ${successCount} invoice(s).${skippedNote}`);
     }
   };
 
@@ -733,13 +739,18 @@ export default function Invoices() {
         po_line_quantities: viewingInvoice.po_line_quantities || [],
       };
 
+      // Ask about duplicate days before deleting anything
+      const ready = await apiFetch(`/invoices/find-ready/${params.project_id}?period_start=${params.period_start}&period_end=${params.period_end}`);
+      if (ready.duplicate_days.length > 0
+        && !window.confirm(`WARNING: The new invoice would also bill a day that is on two timesheets:\n${ready.duplicate_days.join('\n')}\n\nRegenerate anyway?`)) return;
+
       // Delete the old invoice
       await apiFetch(`/invoices/${viewingInvoice.id}`, { method: 'DELETE' });
 
       // Generate new invoice with same parameters
       const result = await apiFetch('/invoices/generate', {
         method: 'POST',
-        body: params,
+        body: { ...params, force: true },
       });
 
       setViewingInvoice(result);
@@ -1400,8 +1411,10 @@ export default function Invoices() {
                     <tbody>
                       {readyProjects.map(proj => {
                         const overBudget = !!proj.over_budget;
+                        const duplicateDays = proj.duplicate_days || [];
                         return (
-                        <tr key={proj.id} style={{ background: overBudget ? '#fffbeb' : undefined }}>
+                        <React.Fragment key={proj.id}>
+                        <tr style={{ background: overBudget || duplicateDays.length > 0 ? '#fffbeb' : undefined }}>
                           <td>
                             <input
                               type="checkbox"
@@ -1455,6 +1468,16 @@ export default function Invoices() {
                             )}
                           </td>
                         </tr>
+                        {duplicateDays.length > 0 && (
+                          <tr style={{ background: '#fffbeb' }}>
+                            <td></td>
+                            <td colSpan="7" style={{ color: '#b45309', paddingTop: 0 }}>
+                              <strong>Duplicate day:</strong>
+                              {duplicateDays.map(day => <div key={day}>{day}</div>)}
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                         );
                       })}
                     </tbody>

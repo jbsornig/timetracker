@@ -157,6 +157,12 @@ export default function ReadyInvoiceDetailModal({ project, periodStart, periodEn
       {!detail && !error && <div style={{ color: MUTED }}>Loading...</div>}
       {detail && (
         <>
+          {detail.duplicate_days?.length > 0 && (
+            <div className="alert alert-warning">
+              <strong>Duplicate day, so it may be billed twice:</strong>
+              {detail.duplicate_days.map((day) => <div key={day}>{day}</div>)}
+            </div>
+          )}
           {detail.lines.length === 0 && <div style={{ color: MUTED, fontSize: 13 }}>No timesheets to bill (vendor PO work only).</div>}
           {detail.lines.length > 0 && (isFixed
             ? <FixedTable lines={detail.lines} isPieceRate={type === 'piece_rate'} />

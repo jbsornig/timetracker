@@ -37,6 +37,7 @@ const { checkEntriesBudget } = require('./entries-budget');
 const timesheetReturn = require('./timesheet-return');
 const { roundPayToCents, roundPayRows } = require('./pay-rounding');
 const invoiceReadyDetail = require('./invoice-ready-detail');
+const duplicateDays = require('./duplicate-days');
 const { addDailyOvertime } = require('./invoice-overtime');
 const decemberHold = require('./december-hold');
 const taxName = require('./tax-name');
@@ -2004,7 +2005,10 @@ app.get('/api/timesheets/:id', auth, (req, res) => {
   if (req.user.role !== 'admin' && ts.user_id !== req.user.id)
     return res.status(403).json({ error: 'Forbidden' });
   const entries = db.prepare('SELECT * FROM timesheet_entries WHERE timesheet_id = ? ORDER BY entry_date').all(req.params.id);
-  res.json({ ...ts, entries });
+  const duplicate_days = duplicateDays.describeDuplicateDays(
+    duplicateDays.findDuplicateDays(db, ts.id), { showInvoice: req.user.role === 'admin' }
+  );
+  res.json({ ...ts, entries, duplicate_days });
 });
 
 function getProjectBudgetStatus(db, projectId, excludeTimesheetId) {
@@ -2477,8 +2481,14 @@ app.put('/api/timesheets/:id/entries', auth, lockClosedYear.timesheet, (req, res
       update.run(e.start_time || null, e.end_time || null, hours, e.description || null, e.shift || 1, lunchBreak, e.id, ts.id);
     }
   });
+  const duplicatesBefore = duplicateDays.findDuplicateDays(db, ts.id);
   txn();
-  res.json({ success: true, warning: hoursWarning });
+  const newDuplicates = duplicateDays.findNewDuplicateDays(duplicatesBefore, duplicateDays.findDuplicateDays(db, ts.id));
+  res.json({
+    success: true,
+    warning: hoursWarning,
+    duplicate_days: duplicateDays.describeDuplicateDays(newDuplicates, { showInvoice: req.user.role === 'admin' }),
+  });
 });
 
 app.put('/api/timesheets/:id/submit', auth, lockClosedYear.timesheet, async (req, res) => {
@@ -2585,14 +2595,22 @@ app.put('/api/timesheets/:id/approve', auth, adminOnly, lockClosedYear.timesheet
     if (budget.total_billed + thisCost > budget.po_amount + 0.01) {
       const overage = (budget.total_billed + thisCost - budget.po_amount).toFixed(2);
       budgetWarning = `This approval will exceed the PO budget by $${overage} (PO: $${budget.po_amount.toLocaleString()}, total billed after: $${(budget.total_billed + thisCost).toLocaleString()}).`;
-      if (!req.body.force) {
-        return res.status(409).json({ error: budgetWarning, requires_force: true });
-      }
     }
   }
 
+  const duplicates = duplicateDays.describeDuplicateDays(
+    duplicateDays.findDuplicateDays(db, ts.id, { includeDrafts: false }), { showInvoice: true }
+  );
+  const duplicateWarning = duplicates.length > 0
+    ? `This timesheet repeats a day that is on another timesheet for the same engineer and PO:\n${duplicates.join('\n')}`
+    : null;
+  const approvalWarning = [budgetWarning, duplicateWarning].filter(Boolean).join('\n\n') || null;
+  if (approvalWarning && !req.body.force) {
+    return res.status(409).json({ error: approvalWarning, requires_force: true });
+  }
+
   db.prepare("UPDATE timesheets SET status='approved', approved_at=CURRENT_TIMESTAMP, approved_by=? WHERE id=?").run(req.user.id, req.params.id);
-  res.json({ success: true, warning: budgetWarning });
+  res.json({ success: true, warning: approvalWarning });
 });
 
 app.put('/api/timesheets/:id/reject', auth, adminOnly, lockClosedYear.timesheet, (req, res) => {
@@ -2702,6 +2720,12 @@ app.get('/api/invoices', auth, adminOnly, (req, res) => {
   `).all();
   res.json(invoices);
 });
+
+function describeBillableDuplicates(db, projectId, periodStart, periodEnd) {
+  return duplicateDays.describeDuplicateDays(
+    duplicateDays.findBillableDuplicateDays(db, projectId, periodStart, periodEnd), { showInvoice: true, showName: true }
+  );
+}
 
 // Find projects with approved timesheets ready to invoice
 // NOTE: This route MUST come before /api/invoices/:id to avoid matching :id = "find-ready"
@@ -2904,7 +2928,7 @@ app.get('/api/invoices/find-ready', auth, adminOnly, (req, res) => {
     if (r.project_type === 'piece_rate') return r.fixed_amount > 0;
     return r.estimated_amount > 0 || r.total_hours > 0;
   });
-  res.json(filtered);
+  res.json(filtered.map(r => ({ ...r, duplicate_days: describeBillableDuplicates(db, r.id, period_start, period_end) })));
 });
 
 // What one project in the batch invoice generator would bill, timesheet by timesheet
@@ -2916,7 +2940,7 @@ app.get('/api/invoices/find-ready/:projectId', auth, adminOnly, (req, res) => {
   try {
     const detail = invoiceReadyDetail.getReadyDetail(getDb(), req.params.projectId, period_start, period_end);
     if (!detail) return res.status(404).json({ error: 'Project not found' });
-    res.json(detail);
+    res.json({ ...detail, duplicate_days: describeBillableDuplicates(getDb(), req.params.projectId, period_start, period_end) });
   } catch (error) {
     console.error('Ready invoice detail failed:', error);
     res.status(500).json({ error: 'Could not load what this invoice would bill.' });
@@ -3889,8 +3913,15 @@ app.post('/api/invoices/generate', auth, adminOnly, (req, res) => {
       });
     }
 
-    // Note: multiple invoices for the same period are allowed since entries are
-    // tracked individually via invoice_id — no risk of double-billing
+    // Note: multiple invoices for the same period are allowed since entries are tracked
+    // individually via invoice_id. A day entered on two timesheets still needs a yes.
+    const duplicates = isFixedPrice || isPieceRate ? [] : describeBillableDuplicates(db, project_id, period_start, period_end);
+    if (duplicates.length > 0 && !req.body.force) {
+      return res.status(409).json({
+        error: `This invoice would bill a day that is on two timesheets:\n${duplicates.join('\n')}`,
+        requires_force: true,
+      });
+    }
 
     // Budget check: ensure invoice amount doesn't exceed remaining PO balance
     const projectBudget = isFixedPrice ? (project.total_cost || 0) : (project.po_amount || 0);

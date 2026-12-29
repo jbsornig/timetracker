@@ -7,6 +7,7 @@ import { getLineUnitsError, buildPoLinesRequest, getWholeMonth } from '../po-lin
 import { canSubmitAsOwner, getProxySubmittableDrafts, submitDrafts } from '../proxy-submit';
 import { getLocalToday, toLocalDateStr } from '../local-date';
 import { getStartsLabel, formatAvailableFrom } from '../project-availability';
+import { sendWithConfirm } from '../confirm-force';
 import { canReturnToEngineer, getReturnConfirmMessage, formatReturnedNote } from '../timesheet-return';
 
 
@@ -906,9 +907,11 @@ export default function Timesheets() {
         method: 'PUT',
         body: { entries },
       });
-      if (result.warning) {
-        alert(result.warning);
-      }
+      const duplicateWarning = result.duplicate_days?.length > 0
+        ? `These days are also on another timesheet for the same PO:\n${result.duplicate_days.join('\n')}\n\nIf this is the same time entered twice, clear it on one of them.`
+        : null;
+      const warnings = [result.warning, duplicateWarning].filter(Boolean);
+      if (warnings.length > 0) alert(warnings.join('\n\n'));
       const ts = await apiFetch(`/timesheets/${selectedTimesheet.id}`);
       setSelectedTimesheet(ts);
       const mappedEntries = ts.entries.map((e) => ({
@@ -953,23 +956,21 @@ export default function Timesheets() {
     }
   };
 
-  const handleApprove = async (force) => {
-    if (!force && !window.confirm('Approve this timesheet?')) return;
+  const sendApproval = (id) => sendWithConfirm(
+    (force) => apiFetch(`/timesheets/${id}/approve`, { method: 'PUT', body: force ? { force: true } : {} }),
+    'Approve anyway?'
+  );
+
+  const handleApprove = async () => {
+    if (!window.confirm('Approve this timesheet?')) return;
     setSaving(true);
     try {
-      const result = await apiFetch(`/timesheets/${selectedTimesheet.id}/approve`, { method: 'PUT', body: force ? { force: true } : {} });
-      if (result.warning) alert(result.warning);
+      if (!(await sendApproval(selectedTimesheet.id))) return;
       const ts = await apiFetch(`/timesheets/${selectedTimesheet.id}`);
       setSelectedTimesheet(ts);
       await loadTimesheets();
     } catch (e) {
-      if (e.message && e.message.includes('exceed the PO budget')) {
-        if (window.confirm(`BUDGET WARNING: ${e.message}\n\nApprove anyway?`)) {
-          return handleApprove(true);
-        }
-      } else {
-        alert('Error: ' + e.message);
-      }
+      alert('Error: ' + e.message);
     } finally {
       setSaving(false);
     }
@@ -1052,19 +1053,12 @@ export default function Timesheets() {
     }
   };
 
-  const handleApproveFixedPrice = async (id, force) => {
-    if (!force && !window.confirm('Approve this invoice?')) return;
+  const handleApproveFixedPrice = async (id) => {
+    if (!window.confirm('Approve this invoice?')) return;
     try {
-      await apiFetch(`/timesheets/${id}/approve`, { method: 'PUT', body: force ? { force: true } : {} });
-      await loadTimesheets();
+      if (await sendApproval(id)) await loadTimesheets();
     } catch (e) {
-      if (e.message && e.message.includes('exceed the PO budget')) {
-        if (window.confirm(`BUDGET WARNING: ${e.message}\n\nApprove anyway?`)) {
-          return handleApproveFixedPrice(id, true);
-        }
-      } else {
-        alert('Error: ' + e.message);
-      }
+      alert('Error: ' + e.message);
     }
   };
 
@@ -1078,19 +1072,12 @@ export default function Timesheets() {
     }
   };
 
-  const handleApproveFromList = async (id, force) => {
-    if (!force && !window.confirm('Approve this timesheet?')) return;
+  const handleApproveFromList = async (id) => {
+    if (!window.confirm('Approve this timesheet?')) return;
     try {
-      await apiFetch(`/timesheets/${id}/approve`, { method: 'PUT', body: force ? { force: true } : {} });
-      await loadTimesheets();
+      if (await sendApproval(id)) await loadTimesheets();
     } catch (e) {
-      if (e.message && e.message.includes('exceed the PO budget')) {
-        if (window.confirm(`BUDGET WARNING: ${e.message}\n\nApprove anyway?`)) {
-          return handleApproveFromList(id, true);
-        }
-      } else {
-        alert('Error: ' + e.message);
-      }
+      alert('Error: ' + e.message);
     }
   };
 
@@ -1307,6 +1294,14 @@ export default function Timesheets() {
         </div>
 
         {error && <div className="alert alert-error no-print">{error}</div>}
+
+        {ts.duplicate_days?.length > 0 && (
+          <div className="alert alert-warning no-print">
+            <strong>Also on another timesheet for this PO:</strong>
+            {ts.duplicate_days.map(day => <div key={day}>{day}</div>)}
+            <div style={{ marginTop: 4 }}>If this is the same time entered twice, clear it on one of them.</div>
+          </div>
+        )}
 
         {isAdmin && ts.status === 'approved' && (
           <div className="no-print" style={{ padding: '8px 12px', marginBottom: 12, borderRadius: 6, background: '#fefce8', border: '1px solid #fde68a', fontSize: 13, color: '#92400e' }}>
