@@ -1,4 +1,4 @@
-import { getTaxNameError, describeTaxName, getHistoryFieldLabel, getHistoryValueLabel } from './tax-name';
+import { getTaxNameError, describeTaxName, getNameInApp, getHistoryFieldLabel, getHistoryValueLabel } from './tax-name';
 
 describe('getTaxNameError', () => {
   it('needs a company name when filing under the company', () => {
@@ -20,6 +20,19 @@ describe('describeTaxName', () => {
 
   it('has no second line without a company', () => {
     expect(describeTaxName({ name: 'John Smith', company_name: '', tax_name_type: 'person' })).toEqual({ first: 'John Smith', second: '' });
+  });
+});
+
+describe('legal name', () => {
+  it('replaces the everyday name on the 1099', () => {
+    const form = { name: 'Matt Holland', legal_name: ' Matthew D. Holland ', company_name: '' };
+    expect(describeTaxName(form)).toEqual({ first: 'Matthew D. Holland', second: '' });
+    expect(describeTaxName({ ...form, legal_name: ' ' }).first).toBe('Matt Holland');
+  });
+
+  it('shows the everyday name only when the 1099 does not', () => {
+    expect(getNameInApp({ engineer_name: 'Tabatha', tax_name: 'Mary T', tax_name_second_line: '' })).toBe('Tabatha');
+    expect(getNameInApp({ engineer_name: 'Blake', tax_name: 'MCL', tax_name_second_line: 'Blake' })).toBe('');
   });
 });
 

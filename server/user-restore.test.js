@@ -17,7 +17,7 @@ function makeDb() {
       bank_pct_1 INTEGER DEFAULT 100, bank_pct_2 INTEGER DEFAULT 0, pay_delay_months INTEGER DEFAULT 0,
       address TEXT DEFAULT '', city TEXT DEFAULT '', state TEXT DEFAULT '', zip TEXT DEFAULT '', start_date TEXT DEFAULT '',
       phone TEXT DEFAULT '', tax_id TEXT DEFAULT '', carrier TEXT DEFAULT '', active INTEGER DEFAULT 1,
-      exclude_from_costs INTEGER DEFAULT 0, company_name TEXT DEFAULT '', tax_name_type TEXT DEFAULT 'person'
+      exclude_from_costs INTEGER DEFAULT 0, company_name TEXT DEFAULT '', legal_name TEXT DEFAULT '', tax_name_type TEXT DEFAULT 'person'
     );
   `);
   return db;
@@ -32,7 +32,7 @@ const ENGINEER = {
   bank_pct_1: 80, bank_pct_2: 20, pay_delay_months: 1,
   address: '1 Main St', city: 'Vance', state: 'AL', zip: '35490', start_date: '2025-01-20',
   phone: '(205) 555-0100', tax_id: 'iv:tag:cipher', carrier: 'verizon', active: 0, exclude_from_costs: 1,
-  company_name: 'Blazer Automation LLC', tax_name_type: 'company',
+  company_name: 'Blazer Automation LLC', legal_name: 'Jonathan Smith', tax_name_type: 'company',
 };
 
 test('a backed-up user comes back exactly as it was saved', () => {
@@ -55,8 +55,8 @@ test('inactive engineers stay inactive and keep their carrier and cost setting',
 
 test('an older backup without the newer fields gets the normal defaults', () => {
   const db = makeDb();
-  const { carrier, active, exclude_from_costs, company_name, tax_name_type, ...older } = ENGINEER;
+  const { carrier, active, exclude_from_costs, company_name, legal_name, tax_name_type, ...older } = ENGINEER;
   restoreUser(db, older);
-  const row = db.prepare('SELECT active, carrier, exclude_from_costs, company_name, tax_name_type FROM users WHERE id = 43').get();
-  assert.deepEqual({ ...row }, { active: 1, carrier: '', exclude_from_costs: 0, company_name: '', tax_name_type: 'person' });
+  const row = db.prepare('SELECT active, carrier, exclude_from_costs, company_name, legal_name, tax_name_type FROM users WHERE id = 43').get();
+  assert.deepEqual({ ...row }, { active: 1, carrier: '', exclude_from_costs: 0, company_name: '', legal_name: '', tax_name_type: 'person' });
 });

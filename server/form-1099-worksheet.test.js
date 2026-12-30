@@ -9,15 +9,15 @@ const SETTINGS = { company_name: 'UTech', company_address: '9 Oak', company_city
 function build(people, year = 2026, settings = SETTINGS) {
   const db = new Database(':memory:');
   db.exec(`
-    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, engineer_id TEXT, email TEXT, role TEXT DEFAULT 'engineer', company_name TEXT,
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, engineer_id TEXT, email TEXT, role TEXT DEFAULT 'engineer', company_name TEXT, legal_name TEXT,
       tax_name_type TEXT, tax_id TEXT, address TEXT, city TEXT, state TEXT, zip TEXT, exclude_from_costs INTEGER);
     CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY, user_id INTEGER, amount REAL, payment_date TEXT, payment_type TEXT);
   `);
-  const addUser = db.prepare(`INSERT INTO users (id, name, company_name, tax_name_type, tax_id, address, city, state, zip, exclude_from_costs)
-    VALUES (@id, @name, @company_name, @tax_name_type, @tax_id, @address, @city, @state, @zip, @owner)`);
+  const addUser = db.prepare(`INSERT INTO users (id, name, legal_name, company_name, tax_name_type, tax_id, address, city, state, zip, exclude_from_costs)
+    VALUES (@id, @name, @legal_name, @company_name, @tax_name_type, @tax_id, @address, @city, @state, @zip, @owner)`);
   const addPayment = db.prepare('INSERT INTO engineer_payments (user_id, amount, payment_date, payment_type) VALUES (?, ?, ?, ?)');
   people.forEach((person, index) => {
-    addUser.run({ id: index + 1, company_name: '', tax_name_type: 'person', tax_id: '123-45-6789', ...GOOD_ADDRESS, owner: 0, ...person, payments: undefined });
+    addUser.run({ id: index + 1, company_name: '', legal_name: '', tax_name_type: 'person', tax_id: '123-45-6789', ...GOOD_ADDRESS, owner: 0, ...person, payments: undefined });
     (person.payments || [[5000, '2026-05-01']]).forEach(([amount, date, type]) => addPayment.run(index + 1, amount, date, type || 'payroll'));
   });
   return buildWorksheet(db, year, settings, (stored) => (stored === 'unreadable' ? '' : stored));
@@ -84,4 +84,10 @@ test('payer holds only the form fields and says what is missing', () => {
   assert.equal(payer.name, 'UTech');
   assert.deepEqual(payer.missing, ['EIN']);
   assert.ok(!JSON.stringify(payer).includes('secret'));
+});
+
+test('the legal name is used on the form', () => {
+  const [form] = build([{ name: 'Tabatha', legal_name: 'Mary T' }]).forms;
+  assert.equal(form.tax_name, 'Mary T');
+  assert.equal(form.engineer_name, 'Tabatha');
 });

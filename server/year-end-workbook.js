@@ -1,5 +1,6 @@
 // Builds the year-end archive workbook: one sheet per record type for a calendar year.
 
+const { getTaxNames } = require('./tax-name');
 const { roundToCents, sumColumn, addSheet, newWorkbook, writeWorkbook, toSafeFilenamePart } = require('./workbook-sheets');
 
 function yearBounds(year) {
@@ -86,7 +87,7 @@ function getEngineerPaymentRows(db, year) {
 function get1099Rows(db, year) {
   const { start, end } = yearBounds(year);
   return db.prepare(`
-    SELECT u.name, u.engineer_id, u.email, u.address, u.city, u.state, u.zip,
+    SELECT u.name, u.legal_name, u.company_name, u.tax_name_type, u.engineer_id, u.email, u.address, u.city, u.state, u.zip,
            SUM(ep.amount) AS total_paid, COUNT(ep.id) AS payment_count
     FROM engineer_payments ep
     JOIN users u ON u.id = ep.user_id
@@ -95,6 +96,7 @@ function get1099Rows(db, year) {
     ORDER BY u.name
   `).all(start, end).map(row => ({
     Engineer: row.name,
+    '1099 Name': getTaxNames(row).tax_name,
     'Engineer ID': row.engineer_id || '',
     Email: row.email || '',
     Address: row.address || '',

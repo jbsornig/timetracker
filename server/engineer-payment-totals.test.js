@@ -7,7 +7,7 @@ function makeDb(payments) {
   const db = new Database(':memory:');
   db.exec(`
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, engineer_id TEXT, email TEXT, role TEXT DEFAULT 'engineer',
-      company_name TEXT, tax_name_type TEXT, tax_id TEXT);
+      company_name TEXT, legal_name TEXT, tax_name_type TEXT, tax_id TEXT);
     INSERT INTO users (id, name) VALUES (1, 'Ann'), (2, 'Bob');
     CREATE TABLE engineer_payments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, payment_date TEXT,
       payment_type TEXT DEFAULT 'payroll', period_start TEXT, period_end TEXT, payment_method TEXT, notes TEXT);

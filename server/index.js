@@ -654,7 +654,7 @@ app.delete('/api/holidays/:id', auth, adminOnly, (req, res) => {
 
 app.get('/api/users', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, exclude_from_costs, pay_delay_months, hold_december_pay, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
+  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, exclude_from_costs, pay_delay_months, hold_december_pay, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, legal_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
   const masked = users.map(u => {
     const decrypted = decryptTaxId(u.tax_id);
     return {
@@ -669,7 +669,7 @@ app.get('/api/users', auth, adminOnly, (req, res) => {
 
 app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, pay_delay_months, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
+  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, pay_delay_months, tax_id, company_name, legal_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
 
   const csvEscape = (val) => {
     if (val == null || val === '') return '';
@@ -680,13 +680,13 @@ app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
     return str;
   };
 
-  const headers = ['Name','Company Name','1099 Name','Email','Role','Engineer ID','Phone','Carrier','Address','City','State','Zip','Start Date','Active','Holiday Eligible','Holiday Rate','Pay Delay Months','Tax ID','Bank Routing','Bank Account','Account Type','Bank Routing 2','Bank Account 2','Account Type 2','Split 1 %','Split 2 %','Last Login'];
+  const headers = ['Name','Legal Name','Company Name','1099 Name','Email','Role','Engineer ID','Phone','Carrier','Address','City','State','Zip','Start Date','Active','Holiday Eligible','Holiday Rate','Pay Delay Months','Tax ID','Bank Routing','Bank Account','Account Type','Bank Routing 2','Bank Account 2','Account Type 2','Split 1 %','Split 2 %','Last Login'];
   const rows = [headers.join(',')];
 
   for (const u of users) {
     const taxId = decryptTaxId(u.tax_id);
     rows.push([
-      u.name, u.company_name || '', taxName.getTaxNames(u).tax_name, u.email, u.role, u.engineer_id || '', u.phone || '', u.carrier || '',
+      u.name, u.legal_name || '', u.company_name || '', taxName.getTaxNames(u).tax_name, u.email, u.role, u.engineer_id || '', u.phone || '', u.carrier || '',
       u.address || '', u.city || '', u.state || '', u.zip || '', u.start_date || '',
       u.active === 0 ? 'No' : 'Yes',
       u.holiday_pay_eligible ? 'Yes' : 'No',
@@ -797,8 +797,7 @@ app.post('/api/users', auth, adminOnly, (req, res) => {
     if (req.body.exclude_from_costs) {
       db.prepare('UPDATE users SET exclude_from_costs = 1 WHERE id = ?').run(result.lastInsertRowid);
     }
-    db.prepare('UPDATE users SET company_name = ?, tax_name_type = ? WHERE id = ?')
-      .run(taxNameFields.company_name, taxNameFields.tax_name_type, result.lastInsertRowid);
+    taxName.saveTaxNameFields(db, result.lastInsertRowid, taxNameFields);
     res.json({ id: result.lastInsertRowid, name, email, role: role || 'engineer' });
   } catch (e) {
     res.status(400).json({ error: 'Email already exists' });
@@ -813,20 +812,20 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
           pay_delay_months, active } = req.body;
   const db = getDb();
 
-  // Company name and 1099 choice change only when the form sends them
-  const sendsTaxName = req.body.company_name !== undefined || req.body.tax_name_type !== undefined;
+  // Get current user to preserve banking info and log profile changes
+  const current = db.prepare('SELECT holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, company_name, legal_name, tax_name_type, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
+
+  // Company name, legal name and 1099 choice change only when the form sends them
+  const sendsTaxName = req.body.company_name !== undefined || req.body.legal_name !== undefined || req.body.tax_name_type !== undefined;
   let taxNameFields = null;
   if (sendsTaxName) {
     try {
-      taxNameFields = taxName.readTaxNameFields(req.body);
+      taxNameFields = taxName.readTaxNameFields(req.body, current);
     } catch (err) {
       if (err instanceof taxName.TaxNameError) return res.status(400).json({ error: err.message });
       throw err;
     }
   }
-
-  // Get current user to preserve banking info and log profile changes
-  const current = db.prepare('SELECT holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, company_name, tax_name_type, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
 
   let holidayPayFields;
   try {
@@ -893,8 +892,7 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   }
   if (taxNameFields) {
     taxName.logTaxNameChanges(db, req.params.id, 'admin', current, taxNameFields);
-    db.prepare('UPDATE users SET company_name = ?, tax_name_type = ? WHERE id = ?')
-      .run(taxNameFields.company_name, taxNameFields.tax_name_type, req.params.id);
+    taxName.saveTaxNameFields(db, req.params.id, taxNameFields);
   }
   res.json({ success: true });
 });
@@ -7334,7 +7332,7 @@ app.get('/api/reports/year-end', auth, adminOnly, (req, res) => {
 
   // 1. 1099 Contractor Summary
   const contractors1099 = db.prepare(`
-    SELECT ep.user_id, u.name as engineer_name, u.engineer_id, u.company_name, u.tax_name_type, u.tax_id,
+    SELECT ep.user_id, u.name as engineer_name, u.engineer_id, u.company_name, u.legal_name, u.tax_name_type, u.tax_id,
            SUM(ep.amount) as total_paid,
            COUNT(*) as payment_count,
            MIN(ep.payment_date) as first_payment,

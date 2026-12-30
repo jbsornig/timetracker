@@ -58,7 +58,7 @@ function getLetterPayments(db, userId, startDate, endDate) {
 // One row per engineer paid in the tax year, by date paid only
 function get1099Totals(db, taxYear) {
   return db.prepare(`
-    SELECT u.id AS user_id, u.name AS engineer_name, u.engineer_id, u.email, u.company_name, u.tax_name_type, u.tax_id,
+    SELECT u.id AS user_id, u.name AS engineer_name, u.engineer_id, u.email, u.company_name, u.legal_name, u.tax_name_type, u.tax_id,
            SUM(ep.amount) AS total_paid, COUNT(ep.id) AS payment_count,
            MIN(ep.payment_date) AS first_payment, MAX(ep.payment_date) AS last_payment
     FROM users u

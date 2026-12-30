@@ -28,7 +28,7 @@ const emptyUser = {
   holiday_pay_eligible: false, holiday_pay_rates: [], holiday_pay_end_date: '', exclude_from_costs: false,
   address: '', city: '', state: '', zip: '', start_date: '', phone: '', carrier: '',
   tax_id: '',
-  company_name: '', tax_name_type: 'person',
+  company_name: '', legal_name: '', tax_name_type: 'person',
   bank_routing: '', bank_account: '', bank_account_type: 'checking',
   bank_routing_2: '', bank_account_2: '', bank_account_type_2: 'checking',
   bank_pct_1: 100, bank_pct_2: 0,
@@ -198,6 +198,7 @@ export default function Engineers() {
       phone: user.phone ? formatPhone(user.phone) : '',
       carrier: user.carrier || '',
       company_name: user.company_name || '',
+      legal_name: user.legal_name || '',
       tax_name_type: user.tax_name_type || 'person',
       active: user.active ?? 1,
     });
@@ -307,6 +308,7 @@ export default function Engineers() {
       if (form.tax_id) body.tax_id = form.tax_id;
       if (form.role === 'engineer') {
         body.company_name = form.company_name || '';
+        body.legal_name = form.legal_name || '';
         body.tax_name_type = form.tax_name_type || 'person';
       }
       // Only include banking info if provided (don't overwrite with empty)
@@ -655,6 +657,17 @@ Use the Welcome Email button to try again.`);
                 </div>
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 16 }}>
                   <div style={{ fontWeight: 600, marginBottom: 12 }}>Tax Information</div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="legal-name">Legal Name</label>
+                    <input
+                      id="legal-name"
+                      className="form-input"
+                      value={form.legal_name}
+                      onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
+                      placeholder={form.name.trim() ? `Leave blank if it's ${form.name.trim()}` : 'Leave blank if it matches their name above'}
+                    />
+                    <div className="form-hint">Used only on 1099s. The rest of the app keeps showing their usual name.</div>
+                  </div>
                   <div className="form-group">
                     <label className="form-label" htmlFor="company-name">Company Name</label>
                     <input

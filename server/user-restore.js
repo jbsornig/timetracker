@@ -8,7 +8,7 @@ const COLUMN_DEFAULTS = {
   bank_routing_2: null, bank_account_2: null, bank_account_type_2: 'checking',
   bank_pct_1: 100, bank_pct_2: 0, pay_delay_months: 0, hold_december_pay: 0,
   address: '', city: '', state: '', zip: '', start_date: '', phone: '', tax_id: '',
-  carrier: '', active: 1, exclude_from_costs: 0, company_name: '', tax_name_type: 'person',
+  carrier: '', active: 1, exclude_from_costs: 0, company_name: '', legal_name: '', tax_name_type: 'person',
 };
 
 const COLUMNS = Object.keys(COLUMN_DEFAULTS);

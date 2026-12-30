@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../api';
 import { getDefaultFilingYear, getFilingYears, countReady } from '../form-1099';
+import { getNameInApp } from '../tax-name';
 
 const MONO = { fontFamily: 'DM Mono, monospace' };
 const MUTED = { fontSize: 12, color: '#64748b' };
@@ -68,7 +69,8 @@ function FormsTable({ sheet }) {
         <tbody>
           {sheet.forms.map((form) => (
             <tr key={form.user_id}>
-              <td><strong>{form.tax_name}</strong>{form.tax_name_second_line && <div style={MUTED}>{form.tax_name_second_line}</div>}</td>
+              <td><strong>{form.tax_name}</strong>{form.tax_name_second_line && <div style={MUTED}>{form.tax_name_second_line}</div>}
+                {getNameInApp(form) && <div style={{ ...MUTED, fontSize: 11 }}>In the app: {getNameInApp(form)}</div>}</td>
               <td><TaxIdCell form={form} /></td>
               <td>{form.address || '—'}</td>
               <td>{form.city || '—'}</td>
@@ -156,7 +158,7 @@ export default function Form1099Worksheet() {
           <LeftOffList people={sheet.left_off} />
           <div style={{ ...MUTED, marginTop: 16 }}>
             Box 1a is everything paid from January 1 to December 31, {sheet.year}, by date paid. A 1099-NEC is required at {formatCurrency(sheet.minimum)} or more.
-            Fix names, addresses and tax IDs under Users, then press Refresh.
+            Fix legal and company names, addresses and tax IDs under Users, then press Refresh.
           </div>
         </>
       )}
