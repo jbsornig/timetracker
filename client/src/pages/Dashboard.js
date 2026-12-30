@@ -338,7 +338,7 @@ export default function Dashboard({ setPage }) {
                       <td style={{ fontWeight: 500 }}>{h.name}</td>
                       <td>{new Date(h.date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</td>
                       <td style={{ fontFamily: 'DM Mono, monospace' }}>{h.hours || 8}</td>
-                      <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>${((h.hours || 8) * holidayInfo.rate).toFixed(2)}</td>
+                      <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>${((h.hours || 8) * h.rate).toFixed(2)}</td>
                     </tr>
                   );
                 })}
@@ -348,7 +348,7 @@ export default function Dashboard({ setPage }) {
                   <td>Total</td>
                   <td></td>
                   <td style={{ fontFamily: 'DM Mono, monospace' }}>{holidayInfo.holidays.reduce((s, h) => s + (h.hours || 8), 0)}</td>
-                  <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>${(holidayInfo.holidays.reduce((s, h) => s + (h.hours || 8), 0) * holidayInfo.rate).toFixed(2)}</td>
+                  <td style={{ fontFamily: 'DM Mono, monospace', color: '#10b981' }}>${holidayInfo.holidays.reduce((s, h) => s + (h.hours || 8) * h.rate, 0).toFixed(2)}</td>
                 </tr>
               </tfoot>
             </table>

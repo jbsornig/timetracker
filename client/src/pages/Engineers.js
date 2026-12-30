@@ -8,6 +8,8 @@ import { getNextEngineerId, findEngineerIdOwner } from '../engineer-id';
 import { sortUsers, nextSort, DEFAULT_USER_SORT } from '../user-sort';
 import SortableHeader from '../components/SortableHeader';
 import CurrentBankNumbers from '../components/CurrentBankNumbers';
+import HolidayPayFields from '../components/HolidayPayFields';
+import { getUpcomingRates } from '../holiday-pay';
 
 import { getTaxNameError, describeTaxName, getHistoryFieldLabel, getHistoryValueLabel } from '../tax-name';
 function formatPhone(value) {
@@ -17,9 +19,13 @@ function formatPhone(value) {
   return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
 }
 
+function formatDay(date) {
+  return new Date(date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 const emptyUser = {
   name: '', email: '', password: '', engineer_id: '', role: 'engineer',
-  holiday_pay_eligible: false, holiday_pay_rate: '', exclude_from_costs: false,
+  holiday_pay_eligible: false, holiday_pay_rates: [], holiday_pay_end_date: '', exclude_from_costs: false,
   address: '', city: '', state: '', zip: '', start_date: '', phone: '', carrier: '',
   tax_id: '',
   company_name: '', tax_name_type: 'person',
@@ -70,11 +76,10 @@ export default function Engineers() {
 
   const loadData = async () => {
     try {
-      const currentYear = new Date().getFullYear();
       const [users, projs, hols] = await Promise.all([
         apiFetch('/users'),
         apiFetch('/projects'),
-        apiFetch(`/holidays?year=${currentYear}`),
+        apiFetch('/holidays'),
       ]);
       setEngineers(users.filter((u) => u.role === 'engineer'));
       setAdmins(users.filter((u) => u.role === 'admin'));
@@ -172,7 +177,8 @@ export default function Engineers() {
       ...user,
       password: '',
       holiday_pay_eligible: user.holiday_pay_eligible === 1,
-      holiday_pay_rate: user.holiday_pay_rate || '',
+      holiday_pay_rates: user.holiday_pay_rates || [],
+      holiday_pay_end_date: user.holiday_pay_end_date || '',
       exclude_from_costs: user.exclude_from_costs === 1,
       bank_routing: '', // Don't populate - will be masked display
       bank_account: '', // Don't populate - will be masked display
@@ -278,7 +284,6 @@ export default function Engineers() {
         role: form.role,
         engineer_id: form.role === 'engineer' ? (form.engineer_id || null) : null,
         holiday_pay_eligible: form.role === 'engineer' ? (form.holiday_pay_eligible ? 1 : 0) : 0,
-        holiday_pay_rate: form.role === 'engineer' ? (parseFloat(form.holiday_pay_rate) || 0) : 0,
         exclude_from_costs: form.exclude_from_costs ? 1 : 0,
         bank_account_type: form.role === 'engineer' ? form.bank_account_type : null,
         bank_account_type_2: form.role === 'engineer' ? form.bank_account_type_2 : null,
@@ -295,6 +300,10 @@ export default function Engineers() {
         carrier: form.carrier || '',
         active: form.active ? 1 : 0,
       };
+      if (body.holiday_pay_eligible) {
+        body.holiday_pay_rates = form.holiday_pay_rates;
+        body.holiday_pay_end_date = form.holiday_pay_end_date;
+      }
       if (form.tax_id) body.tax_id = form.tax_id;
       if (form.role === 'engineer') {
         body.company_name = form.company_name || '';
@@ -523,6 +532,14 @@ Use the Welcome Email button to try again.`);
                       {eng.holiday_pay_eligible ? (
                         <span style={{ color: 'var(--success)', fontWeight: 500 }}>
                           ${(eng.holiday_pay_rate || 0).toFixed(2)}/hr
+                          {getUpcomingRates(eng.holiday_pay_rates, getLocalToday()).map((entry) => (
+                            <div key={entry.start_date} style={{ fontSize: 12, fontWeight: 400, color: '#64748b' }}>
+                              ${entry.rate.toFixed(2)} from {formatDay(entry.start_date)}
+                            </div>
+                          ))}
+                          {eng.holiday_pay_end_date && (
+                            <div style={{ fontSize: 12, fontWeight: 400, color: '#64748b' }}>Last day {formatDay(eng.holiday_pay_end_date)}</div>
+                          )}
                         </span>
                       ) : (
                         <span style={{ color: '#94a3b8' }}>—</span>
@@ -759,59 +776,14 @@ Use the Welcome Email button to try again.`);
                     <div className="form-hint">This person's pay is left out of engineer costs and payments on the Customer Revenue report</div>
                   </div>
                 </div>
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 16 }}>
-                  <div style={{ fontWeight: 600, marginBottom: 12 }}>Holiday Pay Settings</div>
-                  <div className="form-group">
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={form.holiday_pay_eligible}
-                        onChange={(e) => setForm({ ...form, holiday_pay_eligible: e.target.checked })}
-                        style={{ width: 18, height: 18 }}
-                      />
-                      <span>Eligible for Holiday Pay</span>
-                    </label>
-                  </div>
-                  {form.holiday_pay_eligible && (
-                    <>
-                      <div className="form-group">
-                        <label className="form-label">Holiday Pay Rate ($/hr)</label>
-                        <input
-                          className="form-input"
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={form.holiday_pay_rate}
-                          onChange={(e) => setForm({ ...form, holiday_pay_rate: e.target.value })}
-                          placeholder="0.00"
-                        />
-                        <div className="form-hint">Rate paid per holiday hour</div>
-                      </div>
-                      {holidays.length > 0 && (
-                        <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 16px', marginTop: 8 }}>
-                          <div style={{ fontSize: 12, fontWeight: 600, color: '#64748b', marginBottom: 8 }}>
-                            {new Date().getFullYear()} Holidays ({holidays.length})
-                          </div>
-                          {holidays.sort((a, b) => a.date.localeCompare(b.date)).map(h => (
-                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', fontSize: 13 }}>
-                              <span style={{ color: '#1e293b' }}>{h.name}</span>
-                              <span style={{ color: '#64748b' }}>
-                                {new Date(h.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · {h.hours || 8}h
-                              </span>
-                            </div>
-                          ))}
-                          {form.holiday_pay_rate && (
-                            <div style={{ borderTop: '1px solid #e2e8f0', marginTop: 8, paddingTop: 8, fontSize: 12, color: '#64748b' }}>
-                              Est. annual holiday pay: <strong style={{ color: '#1e293b' }}>
-                                ${(holidays.reduce((sum, h) => sum + (h.hours || 8), 0) * parseFloat(form.holiday_pay_rate || 0)).toFixed(2)}
-                              </strong>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
+                <HolidayPayFields
+                  eligible={form.holiday_pay_eligible}
+                  wasEligible={modal === 'edit' && engineers.some((e) => e.id === form.id && e.holiday_pay_eligible === 1)}
+                  rates={form.holiday_pay_rates}
+                  endDate={form.holiday_pay_end_date}
+                  holidays={holidays}
+                  onChange={(changes) => setForm({ ...form, ...changes })}
+                />
                 <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16, marginTop: 16 }}>
                   <div style={{ fontWeight: 600, marginBottom: 12 }}>Pay Schedule</div>
                   <div className="form-group">

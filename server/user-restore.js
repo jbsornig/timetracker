@@ -3,10 +3,10 @@
 
 const COLUMN_DEFAULTS = {
   id: null, name: null, email: null, password: null, role: 'engineer', engineer_id: null,
-  holiday_pay_eligible: 0, holiday_pay_rate: 0, last_login: null,
+  holiday_pay_eligible: 0, holiday_pay_rate: 0, holiday_pay_rates: null, holiday_pay_end_date: null, last_login: null,
   bank_routing: null, bank_account: null, bank_account_type: 'checking',
   bank_routing_2: null, bank_account_2: null, bank_account_type_2: 'checking',
-  bank_pct_1: 100, bank_pct_2: 0, pay_delay_months: 0,
+  bank_pct_1: 100, bank_pct_2: 0, pay_delay_months: 0, hold_december_pay: 0,
   address: '', city: '', state: '', zip: '', start_date: '', phone: '', tax_id: '',
   carrier: '', active: 1, exclude_from_costs: 0, company_name: '', tax_name_type: 'person',
 };

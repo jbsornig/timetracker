@@ -936,6 +936,7 @@ function initSchema() {
   require('./tax-name').addColumns(db);
   require('./timesheet-return').addColumns(db);
   require('./december-hold').addColumn(db);
+  require('./holiday-pay').addColumns(db);
   require('./payroll-additional-pay').addColumn(db);
 
   db.exec(`

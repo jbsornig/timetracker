@@ -11,6 +11,7 @@ function makeDb() {
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL,
       role TEXT DEFAULT 'engineer', engineer_id TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       holiday_pay_eligible INTEGER DEFAULT 0, holiday_pay_rate REAL DEFAULT 0, last_login DATETIME,
+      holiday_pay_rates TEXT, holiday_pay_end_date TEXT, hold_december_pay INTEGER DEFAULT 0,
       bank_routing TEXT, bank_account TEXT, bank_account_type TEXT DEFAULT 'checking',
       bank_routing_2 TEXT, bank_account_2 TEXT, bank_account_type_2 TEXT DEFAULT 'checking',
       bank_pct_1 INTEGER DEFAULT 100, bank_pct_2 INTEGER DEFAULT 0, pay_delay_months INTEGER DEFAULT 0,
@@ -24,7 +25,8 @@ function makeDb() {
 
 const ENGINEER = {
   id: 43, name: 'John Smith', email: 'john@example.test', password: '$2a$10$hash', role: 'engineer', engineer_id: 'ENG-003',
-  created_at: '2025-01-15 10:00:00', holiday_pay_eligible: 1, holiday_pay_rate: 85, last_login: '2026-12-01 08:00:00',
+  created_at: '2025-01-15 10:00:00', holiday_pay_eligible: 1, holiday_pay_rate: 85, hold_december_pay: 1,
+  holiday_pay_rates: '[{"rate":85,"start_date":null}]', holiday_pay_end_date: '2027-06-30', last_login: '2026-12-01 08:00:00',
   bank_routing: '111000025', bank_account: '1234567', bank_account_type: 'savings',
   bank_routing_2: '222000111', bank_account_2: '7654321', bank_account_type_2: 'checking',
   bank_pct_1: 80, bank_pct_2: 20, pay_delay_months: 1,

@@ -40,6 +40,7 @@ const invoiceReadyDetail = require('./invoice-ready-detail');
 const duplicateDays = require('./duplicate-days');
 const { addDailyOvertime } = require('./invoice-overtime');
 const decemberHold = require('./december-hold');
+const holidayPay = require('./holiday-pay');
 const taxName = require('./tax-name');
 const { getEarningsPayments, getLetterPayments, get1099Totals } = require('./engineer-payment-totals');
 const { maskBankFields, viewBankDetails } = require('./bank-details');
@@ -619,11 +620,13 @@ app.get('/api/holidays', auth, adminOnly, (req, res) => {
 
 app.get('/api/my-holidays', auth, (req, res) => {
   const db = getDb();
-  const user = db.prepare('SELECT holiday_pay_eligible, holiday_pay_rate FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date FROM users WHERE id = ?').get(req.user.id);
   if (!user || !user.holiday_pay_eligible) return res.json({ eligible: false, holidays: [] });
   const currentYear = new Date().getFullYear();
-  const holidays = db.prepare("SELECT id, name, date, hours FROM holidays WHERE strftime('%Y', date) = ? ORDER BY date").all(String(currentYear));
-  res.json({ eligible: true, rate: user.holiday_pay_rate, holidays });
+  const holidays = db.prepare("SELECT id, name, date, hours FROM holidays WHERE strftime('%Y', date) = ? ORDER BY date").all(String(currentYear))
+    .map(holiday => ({ ...holiday, rate: holidayPay.getRateOn(user, holiday.date) }))
+    .filter(holiday => holiday.rate > 0);
+  res.json({ eligible: true, rate: holidayPay.getRateOn(user, holidayPay.getToday()), holidays });
 });
 
 app.post('/api/holidays', auth, adminOnly, (req, res) => {
@@ -650,11 +653,11 @@ app.delete('/api/holidays/:id', auth, adminOnly, (req, res) => {
 
 app.get('/api/users', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, exclude_from_costs, pay_delay_months, hold_december_pay, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
+  const users = db.prepare('SELECT id, name, email, role, engineer_id, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, exclude_from_costs, pay_delay_months, hold_december_pay, address, city, state, zip, start_date, phone, carrier, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, created_at, last_login FROM users ORDER BY name').all();
   const masked = users.map(u => {
     const decrypted = decryptTaxId(u.tax_id);
     return {
-      ...maskBankFields(u),
+      ...holidayPay.withRates(maskBankFields(u)),
       tax_id: undefined,
       tax_id_masked: decrypted ? maskTaxId(decrypted) : '',
       has_tax_id: !!decrypted
@@ -665,7 +668,7 @@ app.get('/api/users', auth, adminOnly, (req, res) => {
 
 app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
   const db = getDb();
-  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, pay_delay_months, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
+  const users = db.prepare('SELECT name, email, role, engineer_id, phone, carrier, address, city, state, zip, start_date, active, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, pay_delay_months, tax_id, company_name, tax_name_type, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, last_login FROM users ORDER BY role, name').all();
 
   const csvEscape = (val) => {
     if (val == null || val === '') return '';
@@ -686,7 +689,7 @@ app.get('/api/users/export-csv', auth, adminOnly, (req, res) => {
       u.address || '', u.city || '', u.state || '', u.zip || '', u.start_date || '',
       u.active === 0 ? 'No' : 'Yes',
       u.holiday_pay_eligible ? 'Yes' : 'No',
-      u.holiday_pay_rate || '',
+      holidayPay.withRates(u).holiday_pay_rate || '',
       u.pay_delay_months || '',
       taxId || '',
       u.bank_routing || '', u.bank_account || '', u.bank_account_type || '',
@@ -757,34 +760,36 @@ app.post('/api/password-setup', (req, res) => {
 });
 
 app.post('/api/users', auth, adminOnly, (req, res) => {
-  const { name, email, password, role, engineer_id, holiday_pay_eligible, holiday_pay_rate, pay_delay_months,
+  const { name, email, password, role, engineer_id, pay_delay_months,
           address, city, state, zip, start_date, phone, carrier, tax_id,
           bank_routing, bank_account, bank_account_type,
           bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2 } = req.body;
   const db = getDb();
   if (!name || !email) return res.status(400).json({ error: 'Name and email are required' });
-  let taxNameFields;
+  let taxNameFields, holidayPayFields;
   try {
     taxNameFields = taxName.readTaxNameFields(req.body);
+    holidayPayFields = holidayPay.readFields(req.body, null);
   } catch (err) {
-    if (err instanceof taxName.TaxNameError) return res.status(400).json({ error: err.message });
+    if (err instanceof taxName.TaxNameError || err instanceof holidayPay.HolidayPayError) return res.status(400).json({ error: err.message });
     throw err;
   }
   try {
     // With no password (welcome email path) the account gets a random one nobody knows until they set their own.
     const hash = bcrypt.hashSync(password || crypto.randomBytes(32).toString('hex'), 10);
     const encryptedTaxId = tax_id ? encryptTaxId(tax_id) : '';
-    const result = db.prepare(`INSERT INTO users (name, email, password, role, engineer_id, holiday_pay_eligible, holiday_pay_rate, pay_delay_months,
+    const result = db.prepare(`INSERT INTO users (name, email, password, role, engineer_id, pay_delay_months,
       address, city, state, zip, start_date, phone, carrier, tax_id,
       bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         name, email, hash, role || 'engineer', engineer_id || null,
-        holiday_pay_eligible ? 1 : 0, holiday_pay_rate || 0, parseInt(pay_delay_months) || 0,
+        parseInt(pay_delay_months) || 0,
         address || '', city || '', state || '', zip || '', start_date || '', phone || '', carrier || '', encryptedTaxId,
         bank_routing || null, bank_account || null, bank_account_type || 'checking',
         bank_routing_2 || null, bank_account_2 || null, bank_account_type_2 || 'checking',
         bank_pct_1 ?? 100, bank_pct_2 ?? 0
       );
+    holidayPay.saveFields(db, result.lastInsertRowid, holidayPayFields);
     if (req.body.hold_december_pay) {
       db.prepare('UPDATE users SET hold_december_pay = 1 WHERE id = ?').run(result.lastInsertRowid);
     }
@@ -800,7 +805,7 @@ app.post('/api/users', auth, adminOnly, (req, res) => {
 });
 
 app.put('/api/users/:id', auth, adminOnly, (req, res) => {
-  const { name, email, role, engineer_id, password, holiday_pay_eligible, holiday_pay_rate,
+  const { name, email, role, engineer_id, password,
           address, city, state, zip, start_date, phone, carrier, tax_id,
           bank_routing, bank_account, bank_account_type,
           bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2,
@@ -820,7 +825,15 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   }
 
   // Get current user to preserve banking info and log profile changes
-  const current = db.prepare('SELECT company_name, tax_name_type, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
+  const current = db.prepare('SELECT holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date, company_name, tax_name_type, tax_id, bank_routing, bank_account, bank_account_type, bank_routing_2, bank_account_2, bank_account_type_2, bank_pct_1, bank_pct_2, address, city, state, zip, phone, carrier, start_date FROM users WHERE id = ?').get(req.params.id);
+
+  let holidayPayFields;
+  try {
+    holidayPayFields = holidayPay.readFields(req.body, current);
+  } catch (err) {
+    if (err instanceof holidayPay.HolidayPayError) return res.status(400).json({ error: err.message });
+    throw err;
+  }
 
   // Log profile field changes
   const profileFields = { address, city, state, zip, phone, carrier, start_date };
@@ -844,7 +857,7 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   const finalPct2 = bank_pct_2 ?? current?.bank_pct_2 ?? 0;
 
   const finalActive = active !== undefined ? (active ? 1 : 0) : 1;
-  const updateFields = `name=?, email=?, role=?, engineer_id=?, active=?, holiday_pay_eligible=?, holiday_pay_rate=?,
+  const updateFields = `name=?, email=?, role=?, engineer_id=?, active=?,
     address=?, city=?, state=?, zip=?, start_date=?, phone=?, carrier=?, tax_id=?,
     bank_routing=?, bank_account=?, bank_account_type=?,
     bank_routing_2=?, bank_account_2=?, bank_account_type_2=?, bank_pct_1=?, bank_pct_2=?,
@@ -853,7 +866,7 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
   if (password) {
     const hash = bcrypt.hashSync(password, 10);
     db.prepare(`UPDATE users SET ${updateFields}, password=? WHERE id=?`).run(
-      name, email, role, engineer_id, finalActive, holiday_pay_eligible ? 1 : 0, holiday_pay_rate || 0,
+      name, email, role, engineer_id, finalActive,
       address || '', city || '', state || '', zip || '', start_date || '', phone || '', carrier || '', finalTaxId,
       finalRouting, finalAccount, finalAccountType,
       finalRouting2, finalAccount2, finalAccountType2, finalPct1, finalPct2,
@@ -862,7 +875,7 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
     );
   } else {
     db.prepare(`UPDATE users SET ${updateFields} WHERE id=?`).run(
-      name, email, role, engineer_id, finalActive, holiday_pay_eligible ? 1 : 0, holiday_pay_rate || 0,
+      name, email, role, engineer_id, finalActive,
       address || '', city || '', state || '', zip || '', start_date || '', phone || '', carrier || '', finalTaxId,
       finalRouting, finalAccount, finalAccountType,
       finalRouting2, finalAccount2, finalAccountType2, finalPct1, finalPct2,
@@ -870,6 +883,7 @@ app.put('/api/users/:id', auth, adminOnly, (req, res) => {
       req.params.id
     );
   }
+  holidayPay.saveFields(db, req.params.id, holidayPayFields);
   if (req.body.exclude_from_costs !== undefined) {
     db.prepare('UPDATE users SET exclude_from_costs = ? WHERE id = ?').run(req.body.exclude_from_costs ? 1 : 0, req.params.id);
   }
@@ -5482,34 +5496,23 @@ app.get('/api/reports/payroll', auth, adminOnly, (req, res) => {
     SELECT * FROM holidays WHERE date BETWEEN ? AND ? ORDER BY date
   `).all(period_start, period_end);
 
-  // Get all holiday-eligible engineers (even if they have no timesheets)
-  const eligibleEngineers = db.prepare(`
-    SELECT id, name, engineer_id, holiday_pay_rate
-    FROM users
-    WHERE holiday_pay_eligible = 1 AND holiday_pay_rate > 0
-  `).all();
-
-  // Calculate total holiday hours for the period
-  const totalHolidayHours = holidays.reduce((sum, h) => sum + (h.hours || 8), 0);
-
   // Build the response: include regular timesheet data plus holiday pay entries
   const data = [...timesheetData];
 
-  // Add holiday pay entry for each eligible engineer
-  for (const eng of eligibleEngineers) {
-    if (totalHolidayHours > 0) {
-      const holidayPay = roundPayToCents(totalHolidayHours * eng.holiday_pay_rate);
+  // Add holiday pay for each eligible engineer (even with no timesheets), one entry per rate
+  for (const eng of holidayPay.getEligibleUsers(db)) {
+    for (const line of holidayPay.getPayLines(eng, holidays)) {
       data.push({
         user_id: eng.id,
         engineer_name: eng.name,
         engineer_id: eng.engineer_id,
-        total_hours: totalHolidayHours,
-        pay_rate: eng.holiday_pay_rate,
-        total_pay: holidayPay,
+        total_hours: line.hours,
+        pay_rate: line.rate,
+        total_pay: line.pay,
         bill_rate: 0,
         total_billed: 0,
         project_name: 'Holiday Pay',
-        po_number: holidays.map(h => h.name).join(', '),
+        po_number: line.names.join(', '),
         is_holiday_pay: true
       });
     }
@@ -5777,23 +5780,14 @@ function achExportHandler(req, res) {
   const holidays = db.prepare(`
     SELECT * FROM holidays WHERE date BETWEEN ? AND ? ORDER BY date
   `).all(period_start, period_end);
-  const totalHolidayHours = holidays.reduce((sum, h) => sum + (h.hours || 8), 0);
 
-  if (totalHolidayHours > 0) {
-    const eligibleEngineers = db.prepare(`
-      SELECT id, name, engineer_id, holiday_pay_rate,
-             bank_routing, bank_account, bank_account_type,
-             bank_routing_2, bank_account_2, bank_account_type_2,
-             bank_pct_1, bank_pct_2
-      FROM users
-      WHERE holiday_pay_eligible = 1 AND holiday_pay_rate > 0
-    `).all();
-
-    for (const eng of eligibleEngineers) {
-      const holidayPay = totalHolidayHours * eng.holiday_pay_rate;
+  if (holidays.length > 0) {
+    for (const eng of holidayPay.getEligibleUsers(db)) {
+      const holidayTotal = holidayPay.getPayLines(eng, holidays).reduce((sum, line) => sum + line.pay, 0);
+      if (holidayTotal <= 0) continue;
       const existing = payrollData.find(p => p.user_id === eng.id);
       if (existing) {
-        existing.total_pay = (existing.total_pay || 0) + holidayPay;
+        existing.total_pay = (existing.total_pay || 0) + holidayTotal;
       } else {
         payrollData.push({
           user_id: eng.id,
@@ -5807,7 +5801,7 @@ function achExportHandler(req, res) {
           bank_account_type_2: eng.bank_account_type_2,
           bank_pct_1: eng.bank_pct_1,
           bank_pct_2: eng.bank_pct_2,
-          total_pay: holidayPay
+          total_pay: holidayTotal
         });
       }
     }
@@ -6368,8 +6362,8 @@ app.get('/api/reports/overpayments', auth, adminOnly, (req, res) => {
   const periodStart = `${year}-01-01`;
   const periodEnd = `${year}-12-31`;
 
-  const allEngineers = db.prepare("SELECT id, name, engineer_id, holiday_pay_eligible, holiday_pay_rate FROM users WHERE role = 'engineer'").all();
-  const holidays = db.prepare('SELECT date, hours FROM holidays WHERE date BETWEEN ? AND ?').all(periodStart, periodEnd);
+  const allEngineers = db.prepare("SELECT id, name, engineer_id, holiday_pay_eligible, holiday_pay_rate, holiday_pay_rates, holiday_pay_end_date FROM users WHERE role = 'engineer'").all();
+  const holidays = db.prepare('SELECT name, date, hours FROM holidays WHERE date BETWEEN ? AND ?').all(periodStart, periodEnd);
   const overpayments = [];
 
   for (const engineer of allEngineers) {
@@ -6463,10 +6457,8 @@ app.get('/api/reports/overpayments', auth, adminOnly, (req, res) => {
       totalOwed += (fp.amount || 0);
     }
 
-    if (engineer.holiday_pay_eligible && engineer.holiday_pay_rate) {
-      for (const hol of holidays) {
-        totalOwed += roundPayToCents((hol.hours || 0) * engineer.holiday_pay_rate);
-      }
+    for (const line of holidayPay.getPayLines(engineer, holidays)) {
+      totalOwed += line.pay;
     }
 
     const today = new Date().toISOString().split('T')[0];
