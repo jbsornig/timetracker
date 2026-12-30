@@ -43,6 +43,7 @@ const decemberHold = require('./december-hold');
 const holidayPay = require('./holiday-pay');
 const taxName = require('./tax-name');
 const { getEarningsPayments, getLetterPayments, get1099Totals } = require('./engineer-payment-totals');
+const { buildWorksheet: build1099Worksheet } = require('./form-1099-worksheet');
 const { maskBankFields, viewBankDetails } = require('./bank-details');
 const { restoreUser } = require('./user-restore');
 const vendorBillPayments = require('./vendor-bill-payments');
@@ -8263,6 +8264,21 @@ app.get('/api/engineer-payments/1099-summary', auth, adminOnly, (req, res) => {
   const taxYear = year || new Date().getFullYear();
   const data = get1099Totals(db, taxYear);
   res.json(data.map(withTaxNames));
+});
+
+// 1099-NEC worksheet: each form's fields for one tax year, Tax IDs masked
+app.get('/api/engineer-payments/1099-worksheet', auth, adminOnly, (req, res) => {
+  const { year } = req.query;
+  if (!/^20\d{2}$/.test(year || '')) return res.status(400).json({ error: 'Choose a tax year.' });
+  try {
+    const db = getDb();
+    const settings = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key LIKE 'company_%'").all().map(s => [s.key, s.value]));
+    res.set('Cache-Control', 'no-store');
+    res.json(build1099Worksheet(db, year, settings, decryptTaxId));
+  } catch (error) {
+    console.error('Failed to build the 1099 worksheet:', error.message);
+    res.status(500).json({ error: 'Could not build the 1099 worksheet. Try again.' });
+  }
 });
 
 // Payment verification letter data

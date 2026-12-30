@@ -9,6 +9,8 @@ import LateTimesheetsPanel from '../components/LateTimesheetsPanel';
 import { addIncludedLateRows, toggleLateTimesheet } from '../late-timesheets';
 import { buildPayrollSummary, getRegularPaidUserIds, isPayable } from '../payroll-summary';
 import TaxNameCell from '../components/TaxNameCell';
+import Form1099Worksheet from '../components/Form1099Worksheet';
+import { get1099Minimum } from '../form-1099';
 import PoChargesSection from '../components/PoChargesSection';
 
 // "Nov 1 – Nov 30" for hours carried forward from before the pay period
@@ -143,6 +145,7 @@ export default function Reports() {
   const [reconciliationForm, setReconciliationForm] = useState({ user_id: '', period_start: `${new Date().getFullYear()}-01-01`, period_end: getLocalToday() });
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [showVerification, setShowVerification] = useState(false);
+  const [showWorksheet, setShowWorksheet] = useState(false);
   const [overdueData, setOverdueData] = useState([]);
   const [unclearedAdvances, setUnclearedAdvances] = useState([]);
   const [bankSplits, setBankSplits] = useState({});
@@ -2281,10 +2284,11 @@ export default function Reports() {
           {/* Sub-tabs for Engineer Payments */}
           <div className="card no-print" style={{ marginBottom: 16 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-              <button className={`btn btn-sm ${!showReconciliation && !showVerification && summary1099.length === 0 ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setVerificationData(null); setSummary1099([]); setShowReconciliation(false); setShowVerification(false); }}>Payment History</button>
-              <button className={`btn btn-sm ${summary1099.length > 0 ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { load1099Summary(); setVerificationData(null); setShowReconciliation(false); setShowVerification(false); }}>1099 Summary</button>
-              <button className={`btn btn-sm ${showVerification || verificationData ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setSummary1099([]); setShowReconciliation(false); setShowVerification(true); }}>Verification Letter</button>
-              <button className={`btn btn-sm ${showReconciliation ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setShowReconciliation(true); setSummary1099([]); setVerificationData(null); setShowVerification(false); }}>Reconciliation</button>
+              <button className={`btn btn-sm ${!showReconciliation && !showVerification && !showWorksheet && summary1099.length === 0 ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setVerificationData(null); setSummary1099([]); setShowReconciliation(false); setShowVerification(false); setShowWorksheet(false); }}>Payment History</button>
+              <button className={`btn btn-sm ${summary1099.length > 0 ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { load1099Summary(); setVerificationData(null); setShowReconciliation(false); setShowVerification(false); setShowWorksheet(false); }}>1099 Summary</button>
+              <button className={`btn btn-sm ${showWorksheet ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setShowWorksheet(true); setSummary1099([]); setVerificationData(null); setShowReconciliation(false); setShowVerification(false); }}>1099 Worksheet</button>
+              <button className={`btn btn-sm ${showVerification || verificationData ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setSummary1099([]); setShowReconciliation(false); setShowVerification(true); setShowWorksheet(false); }}>Verification Letter</button>
+              <button className={`btn btn-sm ${showReconciliation ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setShowReconciliation(true); setSummary1099([]); setVerificationData(null); setShowVerification(false); setShowWorksheet(false); }}>Reconciliation</button>
             </div>
           </div>
 
@@ -2326,7 +2330,7 @@ export default function Reports() {
           )}
 
           {/* New Adjustment Form */}
-          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && (
+          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && !showWorksheet && (
             <div style={{ marginBottom: 16 }}>
               {!showAdjForm && (
                 <button onClick={() => setShowAdjForm(true)} style={{ fontSize: 13, padding: '6px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', color: '#64748b', marginBottom: 12 }}>+ Create Payment Adjustment</button>
@@ -2363,7 +2367,7 @@ export default function Reports() {
           )}
 
           {/* Record Payment Form */}
-          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && (
+          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && !showWorksheet && (
             <div className="card no-print" style={{ marginBottom: 16 }}>
               <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 12 }}>Record Payment</div>
               <form onSubmit={handleAddEngPayment}>
@@ -2429,7 +2433,7 @@ export default function Reports() {
           )}
 
           {/* Payment History Filter & Table */}
-          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && (
+          {summary1099.length === 0 && !verificationData && !showReconciliation && !showVerification && !showWorksheet && (
             <div className="card">
               <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 12 }}>Payment History</div>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
@@ -2566,6 +2570,8 @@ export default function Reports() {
             </div>
           )}
 
+          {showWorksheet && <Form1099Worksheet />}
+
           {/* 1099 Summary */}
           {summary1099.length > 0 && !verificationData && (
             <div className="card">
@@ -2601,7 +2607,7 @@ export default function Reports() {
                         <td>{row.payment_count}</td>
                         <td>{formatDate(row.first_payment)}</td>
                         <td>{formatDate(row.last_payment)}</td>
-                        <td>{row.total_paid >= 600 ? <span style={{ color: '#dc2626', fontWeight: 600 }}>YES</span> : <span style={{ color: '#64748b' }}>No</span>}</td>
+                        <td>{row.total_paid >= get1099Minimum(taxYear) ? <span style={{ color: '#dc2626', fontWeight: 600 }}>YES</span> : <span style={{ color: '#64748b' }}>No</span>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2617,7 +2623,7 @@ export default function Reports() {
                 </table>
               </div>
               <div style={{ marginTop: 12, fontSize: 12, color: '#64748b' }}>
-                A 1099-NEC is required for contractors paid $600 or more during the tax year.
+                A 1099-NEC is required for contractors paid ${get1099Minimum(taxYear).toLocaleString('en-US')} or more during the tax year.
               </div>
             </div>
           )}
@@ -3251,7 +3257,7 @@ export default function Reports() {
                   <div>
                     <span style={{ fontWeight: 600 }}>1099 Contractor Summary</span>
                     <span style={{ fontSize: 12, color: '#64748b', marginLeft: 12 }}>
-                      {yearEndData.contractors1099.filter(c => c.total_paid >= 600).length} contractors require 1099
+                      {yearEndData.contractors1099.filter(c => c.total_paid >= get1099Minimum(yearEndData.year || yearEndYear)).length} contractors require 1099
                     </span>
                   </div>
                   <span style={{ fontSize: 18, color: '#94a3b8' }}>{yearEndExpanded['1099'] ? '▾' : '▸'}</span>
@@ -3281,7 +3287,7 @@ export default function Reports() {
                               <td style={{ fontSize: 12 }}>{formatDate(c.first_payment)}</td>
                               <td style={{ fontSize: 12 }}>{formatDate(c.last_payment)}</td>
                               <td style={{ textAlign: 'center' }}>
-                                {c.total_paid >= 600
+                                {c.total_paid >= get1099Minimum(yearEndData.year || yearEndYear)
                                   ? <span style={{ color: '#dc2626', fontWeight: 600 }}>YES</span>
                                   : <span style={{ color: '#94a3b8' }}>No</span>}
                               </td>
@@ -3299,7 +3305,7 @@ export default function Reports() {
                       </table>
                     </div>
                     <div style={{ marginTop: 8, fontSize: 12, color: '#64748b' }}>
-                      1099-NEC required for contractors paid $600+ during the tax year. Due January 31.
+                      1099-NEC required for contractors paid ${get1099Minimum(yearEndData.year || yearEndYear).toLocaleString('en-US')} or more during the tax year. Due January 31.
                     </div>
                   </div>
                 )}
